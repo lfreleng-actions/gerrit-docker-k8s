@@ -7,11 +7,13 @@ The chart has no default authentication: values enable SAML, set a
 Gerrit auth type, or set ``DEVELOPMENT_BECOME_ANY_ACCOUNT`` together
 with ``auth.allowDevelopmentAccounts``. These renders leave out the
 development accounts the other chart tests use, so each test makes its
-own choice.
+own choice. The auth token settings render as set, with and without
+SAML, and the render refuses a value Gerrit would refuse at start.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,7 +21,7 @@ from typing import Any
 
 import pytest
 import yaml
-from chart.test_render import CHART, GOLDEN, IMAGE_TAG, read_golden
+from chart.test_render import CHART, GOLDEN, GOLDEN_HEADER, IMAGE_TAG, read_golden
 from chart.test_saml import SAML_ATTRS, SOURCES
 
 DEVELOPMENT = "DEVELOPMENT_BECOME_ANY_ACCOUNT"
@@ -432,3 +434,129 @@ def test_bad_login_url_fails(
 def test_login_url_accepts_http_and_https(tmp_path: Path, value: str) -> None:
     config = gerrit_config(tmp_path, {"type": "HTTP", "loginUrl": value})
     assert auth_key(config, tmp_path, "loginUrl") == [value]
+
+
+TOKEN_KEYS: dict[str, Any] = {
+    "maxAuthTokenLifetime": "1y",
+    "maxAuthTokensPerAccount": 5,
+    "httpPasswordFallbackEnabled": False,
+}
+BAD_LIFETIME = "auth.maxAuthTokenLifetime must be a whole number followed by a unit"
+BAD_COUNT = "auth.maxAuthTokensPerAccount must be a whole number of at least 1"
+BAD_FALLBACK = "auth.httpPasswordFallbackEnabled must be a boolean"
+
+
+@pytest.mark.xfail(strict=True, reason="auth token values not yet in values.yaml")
+def test_token_keys_default_to_unset() -> None:
+    values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
+    for key in TOKEN_KEYS:
+        assert values["auth"][key] is None
+
+
+@pytest.mark.xfail(strict=True, reason="auth token goldens not yet recorded")
+@pytest.mark.parametrize(
+    ("name", "choice"), [("http", {"type": "HTTP"}), ("saml", {"saml": SAML})]
+)
+def test_token_keys_match_golden(
+    tmp_path: Path, name: str, choice: dict[str, Any]
+) -> None:
+    config = gerrit_config(tmp_path, {**choice, **TOKEN_KEYS})
+    golden = GOLDEN / f"auth-tokens-{name}.config"
+    if os.environ.get("UPDATE_GOLDEN"):
+        golden.write_text(GOLDEN_HEADER + config, encoding="utf-8")
+    assert config == read_golden(golden)
+
+
+@pytest.mark.parametrize(
+    "value", ["1y", "90d", "90 days", "12mon", "6  months", "30min", "2 weeks", "1h"]
+)
+def test_token_lifetime_accepts_a_number_and_unit(tmp_path: Path, value: str) -> None:
+    config = gerrit_config(tmp_path, {"type": "HTTP", "maxAuthTokenLifetime": value})
+    assert auth_key(config, tmp_path, "maxAuthTokenLifetime") == [value]
+
+
+@pytest.mark.parametrize("value", [5, "5"])
+def test_token_count_accepts_a_whole_number(tmp_path: Path, value: Any) -> None:
+    config = gerrit_config(tmp_path, {"type": "HTTP", "maxAuthTokensPerAccount": value})
+    assert auth_key(config, tmp_path, "maxAuthTokensPerAccount") == ["5"]
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_password_fallback_accepts_a_boolean(tmp_path: Path, value: bool) -> None:
+    config = gerrit_config(
+        tmp_path, {"type": "HTTP", "httpPasswordFallbackEnabled": value}
+    )
+    assert auth_key(config, tmp_path, "httpPasswordFallbackEnabled") == [
+        str(value).lower()
+    ]
+
+
+@pytest.mark.parametrize("value", [None, ""])
+@pytest.mark.parametrize("key", list(TOKEN_KEYS))
+def test_unset_token_keys_render_nothing(tmp_path: Path, key: str, value: Any) -> None:
+    config = gerrit_config(tmp_path, {"type": "HTTP", key: value})
+    assert auth_key(config, tmp_path, key) == []
+
+
+@pytest.mark.xfail(strict=True, reason="auth token values not yet validated")
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("maxAuthTokenLifetime", "30", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", 30, BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "30 fortnights", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "30s", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "-1d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "1.5d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", " 1d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", ["1y"], BAD_LIFETIME),
+        ("maxauthtokenlifetime", "banana", BAD_LIFETIME),
+        ("maxAuthTokensPerAccount", 0, BAD_COUNT),
+        ("maxAuthTokensPerAccount", "0", BAD_COUNT),
+        ("maxAuthTokensPerAccount", -1, BAD_COUNT),
+        ("maxAuthTokensPerAccount", 1.5, BAD_COUNT),
+        ("maxAuthTokensPerAccount", "ten", BAD_COUNT),
+        ("maxAuthTokensPerAccount", True, BAD_COUNT),
+        ("maxAuthTokensPerAccount", [5], BAD_COUNT),
+        ("MAXAUTHTOKENSPERACCOUNT", "ten", BAD_COUNT),
+        ("httpPasswordFallbackEnabled", "false", BAD_FALLBACK),
+        ("httpPasswordFallbackEnabled", "true", BAD_FALLBACK),
+        ("httpPasswordFallbackEnabled", 0, BAD_FALLBACK),
+        ("httpPasswordFallbackEnabled", [False], BAD_FALLBACK),
+        ("httppasswordfallbackenabled", "false", BAD_FALLBACK),
+    ],
+)
+@pytest.mark.parametrize("choice", [{"type": "HTTP"}, {"saml": SAML}])
+def test_bad_token_value_fails(
+    tmp_path: Path, key: str, value: Any, message: str, choice: dict[str, Any]
+) -> None:
+    proc = template(tmp_path, {**choice, key: value})
+    assert proc.returncode != 0
+    assert message in proc.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="auth token values not yet validated")
+def test_password_fallback_refuses_set_string(tmp_path: Path) -> None:
+    proc = template(
+        tmp_path,
+        {"type": "HTTP"},
+        CHART,
+        "--set-string",
+        "auth.httpPasswordFallbackEnabled=false",
+    )
+    assert proc.returncode != 0
+    assert BAD_FALLBACK in proc.stderr
+
+
+def test_token_keys_accept_set_values(tmp_path: Path) -> None:
+    proc = template(
+        tmp_path,
+        {"type": "HTTP"},
+        CHART,
+        "--set",
+        "auth.httpPasswordFallbackEnabled=false,auth.maxAuthTokensPerAccount=3",
+    )
+    config = configmap_data(proc, "gerrit-config", "gerrit.config")
+    assert auth_key(config, tmp_path, "httpPasswordFallbackEnabled") == ["false"]
+    assert auth_key(config, tmp_path, "maxAuthTokensPerAccount") == ["3"]

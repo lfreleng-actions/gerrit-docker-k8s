@@ -7,7 +7,8 @@ Checks that the chart mounts the ConfigMap into ``site-init`` only with
 ``runtimeOverrides.enabled`` and never renders it, then runs
 ``site-init.sh`` against a scratch site to check the override step:
 an allowed key is set, an empty value removes it, any other key is
-ignored and logged, a missing ConfigMap changes nothing, and on a
+ignored and logged, ``auth.httpPasswordFallbackEnabled`` takes only
+``true`` or ``false``, a missing ConfigMap changes nothing, and on a
 fresh site the overrides hold during "gerrit init" and after it.
 """
 
@@ -194,6 +195,51 @@ def test_other_key_is_ignored_and_logged(site: dict[str, str], key: str) -> None
     assert config.read_text(encoding="utf-8") == RENDERED
     assert f"Runtime override {key} is not an allowed key; ignored" in proc.stderr
     assert secret not in proc.stdout + proc.stderr
+
+
+FALLBACK = "auth.httpPasswordFallbackEnabled"
+
+
+@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
+@pytest.mark.parametrize("value", ["true", "false", "false\n"])
+def test_password_fallback_is_set(site: dict[str, str], value: str) -> None:
+    mount_configmap(site, {FALLBACK: value})
+    proc = run_site_init(site)
+    assert proc.returncode == 0, proc.stderr
+    assert installed(site, FALLBACK) == [value.strip()]
+    assert f"Runtime override: set {FALLBACK} = {value.strip()}" in proc.stdout
+
+
+@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
+def test_password_fallback_is_removed(site: dict[str, str]) -> None:
+    rendered = Path(site["GERRIT_RENDERED_CONFIG"]) / "gerrit.config"
+    rendered.write_text(
+        RENDERED + "\thttpPasswordFallbackEnabled = false\n", encoding="utf-8"
+    )
+    mount_configmap(site, {FALLBACK: ""})
+    proc = run_site_init(site)
+    assert proc.returncode == 0, proc.stderr
+    assert installed(site, FALLBACK) == []
+    assert f"Runtime override: removed {FALLBACK}" in proc.stdout
+
+
+@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
+@pytest.mark.parametrize(
+    "value", ["not-for-the-log", "yes", "False", "TRUE", "1", "true false", " true"]
+)
+def test_password_fallback_ignores_other_values(
+    site: dict[str, str], value: str
+) -> None:
+    mount_configmap(site, {FALLBACK: value})
+    proc = run_site_init(site)
+    assert proc.returncode == 0, proc.stderr
+    config = Path(site["GERRIT_SITE"]) / "etc" / "gerrit.config"
+    assert config.read_text(encoding="utf-8") == RENDERED
+    log = (proc.stdout + proc.stderr).splitlines()
+    assert [line for line in log if "Runtime override" in line] == [
+        f"Runtime override {FALLBACK} is not true or false; ignored"
+    ]
+    assert "not-for-the-log" not in proc.stdout + proc.stderr
 
 
 @pytest.mark.parametrize("state", ["missing", "empty", "unset"])
