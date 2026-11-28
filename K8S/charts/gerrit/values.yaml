@@ -59,11 +59,14 @@ sshd:
 
 # auth.registerEmailPrivateKey comes from secrets.secureConfig
 auth:
-  # No default: the render fails until values choose one. Enable SAML
-  # below, or set a Gerrit auth type here. HTTP and HTTP_LDAP trust
-  # identity headers and need an authenticating proxy in front that
-  # strips them; the chart's Ingress does not. See "Authentication" in
-  # the chart README.
+  # No default: the render fails until values choose one. The chart
+  # supports SAML, enabled below, and DEVELOPMENT_BECOME_ANY_ACCOUNT
+  # end to end. Any other Gerrit auth type renders, but the chart
+  # provides no plugin, secret or egress for it: OAUTH has no provider
+  # plugin, and LDAP types have no ldap values, bind password or route
+  # to the directory. HTTP and HTTP_LDAP trust identity headers and
+  # need an authenticating proxy in front that strips them; the
+  # chart's Ingress does not. See "Authentication" in the chart README.
   type: ""
   # DEVELOPMENT_BECOME_ANY_ACCOUNT lets anyone sign in as any account,
   # the administrator included. It renders only with this set to true,
