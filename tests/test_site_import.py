@@ -1242,29 +1242,29 @@ def test_http_password_report_names_the_token_migration(
         assert HTTP_PASSWORD_NOTE in warnings[0]
 
 
-def auth_report(tmp_path: Path, archive: str, render: str) -> list[str]:
-    """The auth report on an archive's gerrit.config against a render."""
+def config_report(tmp_path: Path, archive: str, render: str) -> list[str]:
+    """The report on every key of an archive's gerrit.config against a render."""
     load()
-    module = sys.modules["site_import_report"]
+    module = sys.modules["site_import_config"]
     imported, rendered = tmp_path / "imported.config", tmp_path / "rendered.config"
     imported.write_text(archive, encoding="utf-8")
     rendered.write_text(render, encoding="utf-8")
-    report: list[str] = module.auth_report(imported, rendered)
+    report: list[str] = module.config_report(imported, rendered)
     return report
 
 
 def test_auth_report_is_empty_for_matching_sections(tmp_path: Path) -> None:
     archive = (
         "[gerrit]\n\tbasePath = git\n[auth]\n\ttype = HTTP\n"
-        '[saml]\n\tuserNameAttr = uid\n[auth "x"]\n\tkey = archive\n'
+        '[saml]\n\tuserNameAttr = uid\n[auth "x"]\n\tname = same\n'
     )
-    # Names compare without regard to case; other sections and
-    # subsections are not compared
+    # Section and key names compare without regard to case; the layout
+    # key gerrit.basePath is not compared
     render = (
         "[AUTH]\n\tTYPE = HTTP\n[saml]\n\tusernameattr = uid\n"
-        '[gerrit]\n\tbasePath = /var/gerrit/git\n[auth "y"]\n\tkey = render\n'
+        '[gerrit]\n\tbasePath = /var/gerrit/git\n[Auth "x"]\n\tNAME = same\n'
     )
-    assert auth_report(tmp_path, archive, render) == []
+    assert config_report(tmp_path, archive, render) == []
 
 
 def test_auth_report_names_each_difference(tmp_path: Path) -> None:
@@ -1276,7 +1276,7 @@ def test_auth_report_names_each_difference(tmp_path: Path) -> None:
         "[auth]\n\ttype = HTTP\n\tlogoutUrl = /logout\n"
         "[saml]\n\tmemberOfAttr = memberOf\n\tuserNameAttr = UserName\n"
     )
-    assert auth_report(tmp_path, archive, render) == [
+    assert config_report(tmp_path, archive, render) == [
         'gerrit.config sets auth.loginurl to "/login" in the archive and not '
         "in the chart's render",
         'gerrit.config sets auth.logouturl to "/logout" in the chart\'s render '
@@ -1288,8 +1288,8 @@ def test_auth_report_names_each_difference(tmp_path: Path) -> None:
 
 def test_auth_report_compares_a_repeated_key_as_a_list(tmp_path: Path) -> None:
     archive = "[auth]\n\ttrustedOpenID = a\n\ttrustedOpenID = b\n"
-    assert auth_report(tmp_path, archive, archive) == []
-    assert auth_report(tmp_path, archive, "[auth]\n\ttrustedOpenID = a\n") == [
+    assert config_report(tmp_path, archive, archive) == []
+    assert config_report(tmp_path, archive, "[auth]\n\ttrustedOpenID = a\n") == [
         'gerrit.config sets auth.trustedopenid to ["a", "b"] in the archive '
         'and "a" in the chart\'s render'
     ]
@@ -1297,11 +1297,11 @@ def test_auth_report_compares_a_repeated_key_as_a_list(tmp_path: Path) -> None:
 
 def test_auth_report_reads_a_value_that_is_not_utf8(tmp_path: Path) -> None:
     load()
-    module = sys.modules["site_import_report"]
+    module = sys.modules["site_import_config"]
     imported, rendered = tmp_path / "imported.config", tmp_path / "rendered.config"
     imported.write_bytes(b"[saml]\n\tuserNameAttr = \xe9\n")
     rendered.write_text("[saml]\n\tuserNameAttr = uid\n")
-    assert module.auth_report(imported, rendered) == [
+    assert module.config_report(imported, rendered) == [
         'gerrit.config sets saml.usernameattr to "\ufffd" in the archive and '
         '"uid" in the chart\'s render'
     ]
@@ -1314,7 +1314,7 @@ def test_auth_report_never_prints_a_secret(tmp_path: Path) -> None:
         "[auth]\n\tregisterEmailPrivateKey = archive-key\n\tcookieSecret = c\n"
     )
     render = "[auth]\n\tregisterEmailPrivateKey = render-key\n\tcookieSecret = c\n"
-    report = auth_report(tmp_path, archive, render)
+    report = config_report(tmp_path, archive, render)
     assert [line.split(" ")[2] for line in report] == [
         "auth.registeremailprivatekey",
         "saml.keystorepassword",
@@ -1346,7 +1346,7 @@ def test_auth_report_compares_the_metadata_path_between_urls(
         "[saml]\n\tkeystorePath = etc/samlKeystore.jks\n"
         f"\tmetadataPath = {render_path}\n"
     )
-    report = auth_report(tmp_path, archive, render)
+    report = config_report(tmp_path, archive, render)
     assert len(report) == int(reported)
     assert all("saml.metadatapath" in line for line in report)
 
@@ -1535,7 +1535,7 @@ def test_auth_report_hides_credentials_in_a_url(
     # Quoted, as git config reads an unquoted '#' as a comment
     archive = f'[{section}]\n\t{key} = "{archive_url}"\n'
     render = f'[{section}]\n\t{key} = "{render_url}"\n'
-    report = auth_report(tmp_path, archive, render)
+    report = config_report(tmp_path, archive, render)
     assert len(report) == 1
     assert shown in report[0]
     for secret in ("source-secret", "render-secret", "c291cmNlLXNlY3JldA"):
@@ -1551,7 +1551,7 @@ def test_auth_report_names_a_saml_section_on_one_side(
     archive, render = (plain, saml) if side == "render" else (saml, plain)
     where = "the chart's render" if side == "render" else "the archive"
     other = "the archive" if side == "render" else "the chart's render"
-    assert auth_report(tmp_path, archive, render) == [
+    assert config_report(tmp_path, archive, render) == [
         f'gerrit.config sets saml.usernameattr to "uid" in {where} and not in {other}'
     ]
 
@@ -1562,9 +1562,214 @@ def test_auth_report_formats_a_long_value_in_linear_time(
 ) -> None:
     # A matcher that rescans each suffix took about 20 seconds here
     began = time.perf_counter()
-    report = auth_report(tmp_path, f"[auth]\n\tloginUrl = {value}\n", "")
+    report = config_report(tmp_path, f"[auth]\n\tloginUrl = {value}\n", "")
     assert time.perf_counter() - began < 2
     assert len(report) == 1
+
+
+# Keys the chart sets from the container's layout, as git names them
+LAYOUT_KEYS = [
+    ("gerrit", "basePath"),
+    ("gerrit", "serverId"),
+    ("httpd", "listenUrl"),
+    ("sshd", "listenAddress"),
+    ("container", "javaHome"),
+    ('container "x"', "user"),
+    ("cache", "directory"),
+    ("index", "type"),
+    ("saml", "keystorePath"),
+    ("saml", "metadataPath"),
+]
+RENDER_ONLY_SUMMARY = (
+    "gerrit.config sets these keys in the chart's render and not in the "
+    "archive, from the chart's values and defaults:"
+)
+
+
+def test_config_report_names_a_key_the_import_loses(tmp_path: Path) -> None:
+    archive = "[receive]\n\tenableSignedPush = true\n\ttimeout = 4min\n"
+    render = "[receive]\n\ttimeout = 4min\n"
+    assert config_report(tmp_path, archive, render) == [
+        'gerrit.config sets receive.enablesignedpush to "true" in the archive '
+        "and not in the chart's render"
+    ]
+
+
+def test_config_report_names_a_subsection_key(tmp_path: Path) -> None:
+    archive = '[commentlink "x"]\n\tmatch = ([A-Z]+-[0-9]+)\n\tlink = /a/$1\n'
+    render = '[commentlink "x"]\n\tmatch = ([A-Z]+-[0-9]+)\n\tlink = /b/$1\n'
+    assert config_report(tmp_path, archive, render) == [
+        'gerrit.config sets commentlink.x.link to "/a/$1" in the archive and '
+        '"/b/$1" in the chart\'s render'
+    ]
+
+
+def test_config_report_keeps_the_case_of_a_subsection(tmp_path: Path) -> None:
+    archive = '[plugin "X"]\n\tenabled = true\n'
+    render = '[plugin "x"]\n\tenabled = true\n'
+    assert config_report(tmp_path, archive, render) == [
+        'gerrit.config sets plugin.X.enabled to "true" in the archive and not '
+        "in the chart's render",
+        f"{RENDER_ONLY_SUMMARY} plugin.x.enabled",
+    ]
+
+
+@pytest.mark.parametrize(("section", "key"), LAYOUT_KEYS)
+def test_config_report_skips_the_layout_keys(
+    tmp_path: Path, section: str, key: str
+) -> None:
+    archive = f"[{section}]\n\t{key} = /srv/gerrit/a\n"
+    render = f"[{section}]\n\t{key} = /var/gerrit/b\n"
+    assert config_report(tmp_path, archive, render) == []
+    assert config_report(tmp_path, archive, "") == []
+
+
+def test_config_report_never_prints_a_secret_in_any_section(
+    tmp_path: Path,
+) -> None:
+    archive = (
+        "[sendemail]\n\tsmtpPass = smtp-value\n"
+        "[receive]\n\tcertNonceSeed = seed-value\n"
+        '[plugin "x"]\n\ttoken = token-value\n\tapiKEY = key-value\n'
+    )
+    report = config_report(tmp_path, archive, "")
+    assert [line.split(" ")[2] for line in report] == [
+        "plugin.x.apikey",
+        "plugin.x.token",
+        "receive.certnonceseed",
+        "sendemail.smtppass",
+    ]
+    for value in ("smtp-value", "seed-value", "token-value", "key-value"):
+        assert value not in "\n".join(report)
+
+
+def test_config_report_sums_up_the_keys_only_the_render_sets(
+    tmp_path: Path,
+) -> None:
+    archive = "[receive]\n\tenableSignedPush = true\n"
+    render = (
+        "[change]\n\tupdateDelay = 5min\n"
+        '[plugin "x"]\n\ttoken = render-token\n'
+        "[receive]\n\ttimeout = 4min\n"
+    )
+    report = config_report(tmp_path, archive, render)
+    assert report == [
+        'gerrit.config sets receive.enablesignedpush to "true" in the archive '
+        "and not in the chart's render",
+        f"{RENDER_ONLY_SUMMARY} change.updatedelay, plugin.x.token, receive.timeout",
+    ]
+    for value in ("5min", "render-token", "4min"):
+        assert value not in "\n".join(report)
+
+
+def test_config_report_hides_credentials_in_a_subsection(tmp_path: Path) -> None:
+    # Built from parts, so the source holds no URL with inline credentials
+    source = "user:source-secret" + "@example.invalid"
+    archive = (
+        f'[credential "https://{source}"]\n\ttoken = source-token\n'
+        f'[http "https://{source}"]\n\tsslVerify = true\n'
+        f'[url "{source}"]\n\tinsteadOf = a\n'
+    )
+    render = (
+        '[http "https://user:render-secret'
+        + '@example.invalid"]\n\tsslVerify = false\n'
+    )
+    report = config_report(tmp_path, archive, render)
+    hidden = "https://(not shown)@example.invalid"
+    assert report == [
+        f"gerrit.config sets credential.{hidden}.token in the archive and not "
+        "in the chart's render; the value is not shown, as the key's name "
+        "marks a secret",
+        f'gerrit.config sets http.{hidden}.sslverify to "true" in the archive '
+        "and not in the chart's render",
+        'gerrit.config sets url.(not shown).insteadof to "a" in the archive '
+        "and not in the chart's render",
+        f"{RENDER_ONLY_SUMMARY} http.{hidden}.sslverify",
+    ]
+    for value in ("source-secret", "source-token", "render-secret"):
+        assert value not in "\n".join(report)
+
+
+def test_config_report_keeps_a_carriage_return_in_a_subsection(
+    tmp_path: Path,
+) -> None:
+    # Read as text, the CR became a newline, which ends the name early:
+    # the token would show as the value of a key named plugin.x
+    report = config_report(tmp_path, '[plugin "x\r"]\n\ttoken = cr-token\n', "")
+    assert report == [
+        "gerrit.config sets plugin.x\\r.token in the archive and not in the "
+        "chart's render; the value is not shown, as the key's name marks a "
+        "secret"
+    ]
+    assert "cr-token" not in "\n".join(report)
+
+
+@pytest.mark.parametrize(
+    ("control", "escaped"),
+    [("\x1b", "\\u001b"), ("\x7f", "\\u007f"), ("\x9b", "\\u009b")],
+)
+def test_config_report_escapes_controls_in_a_name_and_value(
+    tmp_path: Path, control: str, escaped: str
+) -> None:
+    archive = f'[commentlink "a{control}[2K"]\n\tlink = b{control}[1G\n'
+    render = f'[commentlink "c{control}[2K"]\n\tlink = d\n'
+    assert config_report(tmp_path, archive, render) == [
+        f'gerrit.config sets commentlink.a{escaped}[2K.link to "b{escaped}[1G" '
+        "in the archive and not in the chart's render",
+        f"{RENDER_ONLY_SUMMARY} commentlink.c{escaped}[2K.link",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("archive", "render", "expected"),
+    [
+        (
+            b'[plugin "\xff"]\n\tenabled = true\n',
+            '[plugin "\ufffd"]\n\tenabled = true\n'.encode(),
+            [
+                'gerrit.config sets plugin.\ufffd.enabled to "true" in the '
+                "archive and not in the chart's render",
+                f"{RENDER_ONLY_SUMMARY} plugin.\ufffd.enabled",
+            ],
+        ),
+        (
+            b"[receive]\n\ttimeout = a\xff\n",
+            "[receive]\n\ttimeout = a\ufffd\n".encode(),
+            [
+                'gerrit.config sets receive.timeout to "a\ufffd" in the archive '
+                "and in the chart's render, with values that differ in a part "
+                "of a URL not shown or in bytes that are not UTF-8"
+            ],
+        ),
+    ],
+    ids=["name", "value"],
+)
+def test_config_report_keeps_bytes_that_are_not_utf8_apart(
+    tmp_path: Path, archive: bytes, render: bytes, expected: list[str]
+) -> None:
+    # Replaced on reading, a byte that is not UTF-8 and the replacement
+    # character in the render named the same key, and the loss went unseen
+    load()
+    module = sys.modules["site_import_config"]
+    imported, rendered = tmp_path / "imported.config", tmp_path / "rendered.config"
+    imported.write_bytes(archive)
+    rendered.write_bytes(render)
+    report = module.config_report(imported, rendered)
+    assert report == expected
+    "\n".join(report).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "golden",
+    sorted((ROOT / "tests" / "chart" / "golden").glob("*/gerrit.config")),
+    ids=lambda p: p.parent.name,
+)
+def test_config_report_is_empty_for_a_golden_render(
+    tmp_path: Path, golden: Path
+) -> None:
+    text = golden.read_text(encoding="utf-8")
+    assert "[" in text
+    assert config_report(tmp_path, text, text) == []
 
 
 @pytest.mark.parametrize(
@@ -1868,6 +2073,57 @@ def test_import_with_auth_differences_completes_and_reports_them(
     assert logged.out.count(member_of) == 1
     assert "source keystore password" not in logged.out + logged.err
     assert "source keystore password" not in json.dumps(recorded)
+
+
+@needs_tools
+def test_import_reports_every_section_without_its_secrets(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    secrets = (
+        "source smtp pass",
+        "source nonce seed",
+        "source plugin token",
+        "source-url-secret",
+    )
+    with (source / "etc" / "gerrit.config").open("a") as config:
+        config.write(
+            "[receive]\n\tenableSignedPush = true\n"
+            f'\tcertNonceSeed = "{secrets[1]}"\n'
+            f'[sendemail]\n\tsmtpPass = "{secrets[0]}"\n'
+            f'[plugin "x"]\n\ttoken = "{secrets[2]}"\n'
+            # Built from parts, so the source holds no URL with inline
+            # credentials
+            f'[http "https://user:{secrets[3]}'
+            + '@example.invalid"]\n\tsslVerify = true\n'
+        )
+    export = export_site(source, tmp_path / "export")
+    site: Path = pod["site"]
+    _, code = run_main(import_env(pod, export), monkeypatch)
+    logged = capsys.readouterr()
+    assert code == 0, logged.err
+    recorded = state(site)
+    assert recorded["state"] == "complete"
+    warnings = recorded["warnings"]
+    signed_push = (
+        'gerrit.config sets receive.enablesignedpush to "true" in the archive '
+        "and not in the chart's render"
+    )
+    assert signed_push in warnings
+    assert logged.out.count(signed_push) == 1
+    for name in (
+        "receive.certnonceseed",
+        "sendemail.smtppass",
+        "plugin.x.token",
+        "http.https://(not shown)@example.invalid.sslverify",
+    ):
+        assert any(w.startswith(f"gerrit.config sets {name} ") for w in warnings)
+    for secret in secrets:
+        assert secret not in logged.out + logged.err
+        assert secret not in json.dumps(recorded)
 
 
 def test_gerrit_version_reads_the_release_war(tmp_path: Path) -> None:
