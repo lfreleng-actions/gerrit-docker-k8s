@@ -161,7 +161,7 @@ install_config() {
 # httpd.filterClass and gerrit.serverId stay as the render sets them.
 # A chart.* key is a setting of one of the chart's own steps, which
 # reads it from the ConfigMap; it never reaches gerrit.config.
-override_keys="auth.loginUrl auth.logoutUrl auth.loginText chart.siteUpgrade.mode"
+override_keys="auth.loginUrl auth.logoutUrl auth.loginText auth.httpPasswordFallbackEnabled chart.siteUpgrade.mode"
 
 # Each file in GERRIT_RUNTIME_OVERRIDES, the mounted ConfigMap, names
 # a <section>.<key> or <section>.<subsection>.<key> of gerrit.config:
@@ -190,6 +190,17 @@ apply_overrides() {
       chart.*) continue ;;
     esac
     value=$(cat "$file")
+    # A boolean key takes only true or false, so a typing mistake never
+    # reaches gerrit.config; the value is not logged
+    if [ "$key" = auth.httpPasswordFallbackEnabled ]; then
+      case $value in
+        "" | true | false) ;;
+        *)
+          echo "Runtime override $key is not true or false; ignored" >&2
+          continue
+          ;;
+      esac
+    fi
     if [ -n "$value" ]; then
       git config -f "$config" --replace-all "$key" "$value"
       echo "Runtime override: set $key = $value"

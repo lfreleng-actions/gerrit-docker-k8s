@@ -310,6 +310,12 @@ trust identity headers from whatever sits in front of Gerrit, so they
 are safe only behind an authenticating proxy that strips those headers
 from client requests; the chart's Ingress does not. SAML is safe there
 because its filter discards client-supplied `X-SAML-*` headers.
+The authentication token settings of Gerrit 3.13,
+`auth.maxAuthTokenLifetime`, `auth.maxAuthTokensPerAccount` and
+`auth.httpPasswordFallbackEnabled`, are typed `auth` values the render
+checks (#420); they default to unset, so an imported site's HTTP
+passwords keep working, and the runtime overrides ConfigMap can turn
+the fallback back on without a commit.
 
 **Group membership from the SSO.** With SAML and
 `auth.saml.memberOfAttr` set, Gerrit takes group membership from the
