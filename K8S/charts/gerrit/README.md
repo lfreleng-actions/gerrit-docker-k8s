@@ -1140,14 +1140,11 @@ ssh -p 29418 <user>@<ssh.host> replication start --all --wait
 ## Authentication
 
 The chart has no default authentication: the render fails until values
-choose one of:
+choose one. The chart supports two choices end to end:
 
 - **SAML**, with `auth.saml.enabled: true`: single sign-on through an
   identity provider, as [SAML](#saml) describes. Production sites,
   which are migrations of existing SAML sites, use this.
-- **Another Gerrit auth type** in `auth.type`, such as `LDAP` or
-  `OAUTH`, with the keys it needs in `auth` and the other sections
-  ([config-gerrit: auth.type](https://gerrit-review.googlesource.com/Documentation/config-gerrit.html#auth.type)).
 - **Development accounts**, with `auth.type:
   DEVELOPMENT_BECOME_ANY_ACCOUNT` and `auth.allowDevelopmentAccounts:
   true`. Anyone who reaches the site can sign in as any account, the
@@ -1160,6 +1157,33 @@ auth:
   type: DEVELOPMENT_BECOME_ANY_ACCOUNT
   allowDevelopmentAccounts: true
 ```
+
+Any other Gerrit auth type in `auth.type` still renders
+([config-gerrit: auth.type](https://gerrit-review.googlesource.com/Documentation/config-gerrit.html#auth.type)),
+but the chart provides no plugin, no secret and no network egress for
+it, so the site it starts can leave nobody able to sign in:
+
+- **`OAUTH`** needs an OAuth provider plugin and the provider's client
+  secret in `secure.config`. The image catalogue holds no such plugin,
+  and `secure.config` carries no OAuth secret.
+- **`LDAP`, `LDAP_BIND` and `HTTP_LDAP`** need an `[ldap]` section,
+  usually a bind password in `secure.config`, and a route to the
+  directory. The chart has no `ldap` values: the section can go only
+  through `gerrit.extraConfig`, which lands in a ConfigMap, so a bind
+  password has nowhere safe to go, and `secure.config` carries no
+  `ldap.password`. With `networkPolicy.enabled`, the default, egress
+  admits DNS, port 443 and the ports of the chart's own features, not
+  a directory on port 389 or 636.
+- **`HTTP`** without SAML needs an authenticating proxy in front, as
+  the warning below describes.
+
+The chart writes only these keys to `secure.config`:
+`auth.registerEmailPrivateKey`, `sendemail.smtpPass`,
+`saml.keystorePassword`, `saml.privateKeyPassword`,
+`its-jira.username`, `its-jira.password` and
+`plugin.metrics-reporter-prometheus.prometheusBearerToken`; and, for
+the lfs plugin, `s3.accessKey` and `s3.secretKey` to
+`lfs.secure.config`.
 
 The render fails with an error naming the fix when values:
 
