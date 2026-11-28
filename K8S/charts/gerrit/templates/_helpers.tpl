@@ -1188,6 +1188,50 @@ gerrit.configKeys does, so it passes. */}}
 {{- end }}
 {{- end -}}
 
+{{/* Fails the render when an auth token setting, its key in any
+case, holds a value Gerrit would refuse at start:
+auth.maxAuthTokenLifetime must be a whole number and a unit, with
+optional spaces between them, the number without leading zeros, which
+Gerrit's parser refuses, and within a Java long;
+auth.maxAuthTokensPerAccount a whole number from 1 to 2147483647, the
+range of the Java int Gerrit reads, as a number or a string of
+digits; and
+auth.httpPasswordFallbackEnabled a boolean, so that a string such as
+"false" cannot pass for one. null or "" renders no key, as
+gerrit.configKeys does, so it passes. */}}
+{{- define "gerrit.checkAuthTokens" -}}
+{{- $units := "m|min|minutes?|h|hr|hours?|d|days?|w|weeks?|mon|months?|y|years?" -}}
+{{- range $key, $value := (default dict .Values.auth) }}
+{{- $name := lower $key -}}
+{{- $text := toString $value -}}
+{{- if not (or (kindIs "invalid" $value) (and (kindIs "string" $value) (eq $value ""))) }}
+{{- if eq $name "maxauthtokenlifetime" }}
+{{- $number := "" -}}
+{{- if and (kindIs "string" $value) (regexMatch (printf "^(0|[1-9][0-9]*) *(%s)$" $units) $value) }}
+{{- $number = regexFind "^[0-9]+" $value -}}
+{{- end }}
+{{- if not (and $number (or (lt (len $number) 19) (and (eq (len $number) 19) (le $number "9223372036854775807")))) }}
+{{- fail (printf "auth.maxAuthTokenLifetime must be a whole number followed by a unit, such as 90d or 1 year, the number without leading zeros and at most 9223372036854775807, not %s %q; the units are m, min, minute, minutes, h, hr, hour, hours, d, day, days, w, week, weeks, mon, month, months, y, year and years; null leaves token lifetimes unlimited" (kindOf $value) $text) -}}
+{{- end }}
+{{- else if eq $name "maxauthtokensperaccount" }}
+{{- $count := "" -}}
+{{- if or (kindIs "string" $value) (kindIs "int" $value) (kindIs "int64" $value) (kindIs "float64" $value) }}
+{{- $count = include "gerrit.configValue" $value -}}
+{{- end }}
+{{- $digits := "" -}}
+{{- if regexMatch "^0*[1-9][0-9]*$" $count }}
+{{- $digits = regexReplaceAll "^0+" $count "" -}}
+{{- end }}
+{{- if not (and $digits (or (lt (len $digits) 10) (and (eq (len $digits) 10) (le $digits "2147483647")))) }}
+{{- fail (printf "auth.maxAuthTokensPerAccount must be a whole number of at least 1 and at most 2147483647, not %s %q; null leaves Gerrit's default of 10" (kindOf $value) $text) -}}
+{{- end }}
+{{- else if and (eq $name "httppasswordfallbackenabled") (not (kindIs "bool" $value)) }}
+{{- fail (printf "auth.httpPasswordFallbackEnabled must be a boolean, true or false, not %s %q; with --set-string or a quoted value it is a string" (kindOf $value) $text) -}}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{/* Name of the operator-owned ConfigMap runtimeOverrides mounts */}}
 {{- define "gerrit.runtimeOverridesConfigMapName" -}}
 {{- default (printf "%s-overrides" (include "gerrit.fullname" .)) .Values.runtimeOverrides.configMapName -}}

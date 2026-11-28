@@ -564,6 +564,59 @@ python3 K8S/charts/gerrit/files/scripts/verify-import.py \
 Pass `--pod` and `--url-prefix` every time: their defaults, `gerrit-0`
 and `/r`, do not follow `--fullname`.
 
+### Move HTTP passwords to tokens
+
+Gerrit 3.13 replaces HTTP passwords with authentication tokens, and
+the imported accounts keep their HTTP passwords. While
+`auth.httpPasswordFallbackEnabled` is unset or `true`, each password
+keeps working until its account gets a first token, so service
+accounts such as CI, tooling and mirrors carry on after the cut-over.
+The chart README's
+[Authentication tokens](README.md#authentication-tokens) section
+explains the settings. After the cut-over:
+
+1. Check that each service account still authenticates, over git and
+   over REST, with its HTTP password.
+2. Migrate the remaining passwords to tokens as an administrator,
+   through a port forward as [Make REST calls](#make-rest-calls)
+   shows. Each token keeps the password's value, so nothing changes
+   for its holder; a `lifetime` in the request body gives the tokens
+   an expiry:
+
+   ```sh
+   kubectl -n "$ns" port-forward "svc/$fullname-http" 8080 &
+   curl -su "admin:$(cat admin-http-password)" -X POST \
+     "http://localhost:8080$url_prefix/a/config/server/passwords.to.tokens"
+   kill %1
+   ```
+
+3. Turn the fallback off with `auth.httpPasswordFallbackEnabled: false`
+   in values, and sync.
+4. When an account nobody remembered stops authenticating, turn the
+   fallback back on without a commit through the runtime overrides
+   ConfigMap, with `runtimeOverrides.enabled`. The pod reads the
+   ConfigMap that `runtimeOverrides.configMapName` names, or
+   `<fullname>-overrides` when that value is empty, so set `overrides`
+   to that name. Where the ConfigMap already exists, add the key with
+   `kubectl -n "$ns" edit "configmap/$overrides"` instead of creating
+   it:
+
+   ```sh
+   overrides="$fullname-overrides"  # or runtimeOverrides.configMapName
+   kubectl -n "$ns" create configmap "$overrides" \
+     --from-literal=auth.httpPasswordFallbackEnabled=true
+   kubectl -n "$ns" rollout restart "statefulset/$fullname"
+   ```
+
+   Give the account a token, then delete the key from `$overrides`
+   and restart again. Delete it rather than empty it: an empty value
+   removes the key values render, which leaves the fallback on.
+
+Before setting `auth.maxAuthTokenLifetime`, or shortening existing
+tokens with `POST /a/config/server/reduce.token.lifetime`, rotate the
+service accounts' credentials: a lifetime applies to their tokens too.
+Expiry notices need `sendemail.enable: true`.
+
 ### Rollback window
 
 Until users write to the new release, rolling back means pointing DNS
@@ -1412,8 +1465,13 @@ with any SSH command, such as `gerrit show-caches` or
 
 The toolbox's network policy blocks HTTP, so call the REST API from a
 workstation through a port forward, with an administrator's HTTP
-password from the user settings page. The chart's `<fullname>-admin`
-Secret holds no usable credential yet.
+credential from the user settings page. From Gerrit 3.13 that page
+issues authentication tokens rather than HTTP passwords; a token takes
+the password's place in the same basic authentication. An HTTP
+password an imported account already holds keeps working until the
+account gets its first token; see
+[Authentication tokens](README.md#authentication-tokens). The chart's
+`<fullname>-admin` Secret holds no usable credential yet.
 
 ```sh
 kubectl -n "$ns" port-forward "svc/$fullname-http" 8080 &

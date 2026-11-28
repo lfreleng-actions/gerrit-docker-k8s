@@ -238,6 +238,9 @@ Argo CD; `K8S/docs/DESIGN.md` section 6 explains its settings.
 | `auth.allowDevelopmentAccounts`          | `false`                          | Opt-in for `DEVELOPMENT_BECOME_ANY_ACCOUNT`; see [Authentication](#authentication) |
 | `auth.loginUrl`, `.logoutUrl`           | `null`                           | Absolute `http(s)://` URLs; see [Sign-in and sign-out links](#sign-in-and-sign-out-links) |
 | `auth.loginText`                         | `null`                           | Text of the sign-in link                                   |
+| `auth.maxAuthTokenLifetime`              | `null`                           | Longest lifetime of a new token, such as `90d`; see [Authentication tokens](#authentication-tokens) |
+| `auth.maxAuthTokensPerAccount`           | `null`                           | Tokens an account may hold; Gerrit's default is 10         |
+| `auth.httpPasswordFallbackEnabled`       | `null`                           | Boolean; HTTP passwords work until an account's first token while `true`, Gerrit's default |
 | `auth.saml.enabled`                      | `false`                          | See [SAML](#saml)                                          |
 | `auth.saml.existingSecret`               | `""`                             | Pre-created Secret with the SAML keys; `""` creates `<fullname>-saml` |
 | `auth.saml.metadataUrl`                  | `""`                             | IdP metadata URL; set this or `metadataFromSecret`         |
@@ -1195,7 +1198,18 @@ The render fails with an error naming the fix when values:
   `https://sso.example.org|/login`, `https://sso.example.org/a%zz` or
   a list:
   `auth.loginUrl must be an absolute http:// or https:// URL`.
-  `null` or `""` renders no key and passes.
+  `null` or `""` renders no key and passes;
+- set an [authentication token](#authentication-tokens) key, in any
+  case, to a value Gerrit would refuse at start: `auth.maxAuthTokenLifetime`
+  to anything but a whole number followed by a unit, such as `30`,
+  `30s`, `01d`, whose leading zero Gerrit's parser refuses, or a list
+  (`auth.maxAuthTokenLifetime must be a whole number followed by a
+  unit ...`); `auth.maxAuthTokensPerAccount` to anything but a whole
+  number from 1 to 2147483647, such as `0`, `2147483648` or `ten`
+  (`auth.maxAuthTokensPerAccount must be a whole number of at least 1
+  ...`); or `auth.httpPasswordFallbackEnabled` to anything but a
+  boolean, such as the quoted `"false"` (`auth.httpPasswordFallbackEnabled
+  must be a boolean ...`). `null` or `""` renders no key and passes.
 
 `gerrit.extraConfig` cannot carry an `[auth]` section. Every `[auth]`
 setting is set through `auth` values, which render every key they
@@ -1257,6 +1271,70 @@ auth:
 
 [Runtime overrides](#runtime-overrides) can set or remove these keys
 without a values change.
+
+### Authentication tokens
+
+Gerrit 3.13 replaces HTTP passwords with authentication tokens
+([3.13 release notes](https://www.gerritcodereview.com/3.13.html)).
+Three `auth` values render into `[auth]` when set, and nothing while
+`null`, the default, which leaves Gerrit's own default in force
+([config-gerrit: auth](https://gerrit-review.googlesource.com/Documentation/config-gerrit.html#auth)):
+
+- `maxAuthTokenLifetime`: the longest lifetime a new token may have,
+  a whole number without leading zeros and a unit, with optional
+  spaces between them, such as `90d` or `1 year`. The units are `m`, `min`, `minute`, `minutes`,
+  `h`, `hr`, `hour`, `hours`, `d`, `day`, `days`, `w`, `week`, `weeks`,
+  `mon`, `month`, `months`, `y`, `year` and `years`. Unset means
+  unlimited. It does not touch tokens that already exist.
+- `maxAuthTokensPerAccount`: how many tokens an account may hold,
+  expired ones included, from 1 to 2147483647; 10 by default.
+- `httpPasswordFallbackEnabled`: `true` by default. An account's HTTP
+  password keeps working until that account gets its first token.
+
+```yaml
+auth:
+  maxAuthTokenLifetime: 1y
+  maxAuthTokensPerAccount: 10
+  httpPasswordFallbackEnabled: true
+```
+
+**An imported site keeps its HTTP passwords.** Its accounts arrive
+with them, and service accounts, such as CI, tooling and mirrors,
+depend on them. Under SAML the chart renders `auth.type = HTTP`, for
+which `auth.gitBasicAuthPolicy` defaults to `HTTP`: git over HTTP and
+the REST API accept tokens, and fall back to HTTP passwords while
+`httpPasswordFallbackEnabled` is `true`. Nothing changes for those
+accounts on import.
+
+Work in this order:
+
+1. Import the site, leaving `httpPasswordFallbackEnabled` unset.
+2. Check that each service account still authenticates over git and
+   REST with its HTTP password.
+3. Migrate the remaining HTTP passwords to tokens with
+   `POST /a/config/server/passwords.to.tokens` as an administrator
+   ([rest-api-config](https://gerrit-review.googlesource.com/Documentation/rest-api-config.html)).
+   Each password becomes a token with the same value, so nothing
+   changes for the account's holder. The request's optional
+   `lifetime` gives those tokens an expiry. Offline,
+   `java -jar gerrit.war MigratePasswordsToTokens` does the same,
+   giving each token the ID `legacy`.
+4. Only then set `httpPasswordFallbackEnabled: false`.
+
+Turning the fallback off is the step that can break a service account
+nobody remembered. [Runtime overrides](#runtime-overrides) accept
+`auth.httpPasswordFallbackEnabled`, so an operator can turn it back on
+without a values change while the account gets a token.
+
+A lifetime applies to service accounts too. `maxAuthTokenLifetime`
+limits only new tokens; `POST /a/config/server/reduce.token.lifetime`
+applies a shorter lifetime to the tokens that exist. Rotate service
+accounts' credentials, or give them tokens with a later expiry, before
+applying a lifetime to existing tokens, so none expires unnoticed.
+
+Gerrit emails an account about a week before a token expires, and
+again after it does. Those notices need `sendemail.enable: true` and a
+working mail server; without them tokens expire silently.
 
 ## SAML
 
@@ -1504,7 +1582,14 @@ values make. Only these keys are accepted:
 - `auth.loginUrl`
 - `auth.logoutUrl`
 - `auth.loginText`
+- `auth.httpPasswordFallbackEnabled`
 - `chart.siteUpgrade.mode`
+
+`auth.httpPasswordFallbackEnabled` takes `true` or `false`; see
+[Authentication tokens](#authentication-tokens). An empty value
+removes it, which restores Gerrit's default of `true`, and any other
+value is logged, without the value, and ignored, so a typing mistake
+never reaches `gerrit.config`.
 
 A `chart.` key is not a `gerrit.config` name: it sets one of the
 chart's own steps and never reaches `gerrit.config`.

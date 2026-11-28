@@ -200,7 +200,6 @@ def test_other_key_is_ignored_and_logged(site: dict[str, str], key: str) -> None
 FALLBACK = "auth.httpPasswordFallbackEnabled"
 
 
-@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
 @pytest.mark.parametrize("value", ["true", "false", "false\n"])
 def test_password_fallback_is_set(site: dict[str, str], value: str) -> None:
     mount_configmap(site, {FALLBACK: value})
@@ -210,7 +209,6 @@ def test_password_fallback_is_set(site: dict[str, str], value: str) -> None:
     assert f"Runtime override: set {FALLBACK} = {value.strip()}" in proc.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
 def test_password_fallback_is_removed(site: dict[str, str]) -> None:
     rendered = Path(site["GERRIT_RENDERED_CONFIG"]) / "gerrit.config"
     rendered.write_text(
@@ -223,7 +221,6 @@ def test_password_fallback_is_removed(site: dict[str, str]) -> None:
     assert f"Runtime override: removed {FALLBACK}" in proc.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="fallback override not yet allowed")
 @pytest.mark.parametrize(
     "value", ["not-for-the-log", "yes", "False", "TRUE", "1", "true false", " true"]
 )

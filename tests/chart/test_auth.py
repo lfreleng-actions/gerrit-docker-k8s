@@ -446,14 +446,12 @@ BAD_COUNT = "auth.maxAuthTokensPerAccount must be a whole number of at least 1"
 BAD_FALLBACK = "auth.httpPasswordFallbackEnabled must be a boolean"
 
 
-@pytest.mark.xfail(strict=True, reason="auth token values not yet in values.yaml")
 def test_token_keys_default_to_unset() -> None:
     values = yaml.safe_load((CHART / "values.yaml").read_text(encoding="utf-8"))
     for key in TOKEN_KEYS:
         assert values["auth"][key] is None
 
 
-@pytest.mark.xfail(strict=True, reason="auth token goldens not yet recorded")
 @pytest.mark.parametrize(
     ("name", "choice"), [("http", {"type": "HTTP"}), ("saml", {"saml": SAML})]
 )
@@ -468,17 +466,35 @@ def test_token_keys_match_golden(
 
 
 @pytest.mark.parametrize(
-    "value", ["1y", "90d", "90 days", "12mon", "6  months", "30min", "2 weeks", "1h"]
+    "value",
+    [
+        "1y",
+        "90d",
+        "90 days",
+        "12mon",
+        "6  months",
+        "30min",
+        "2 weeks",
+        "1h",
+        "0min",
+        "10d",
+        "9223372036854775807m",
+    ],
 )
 def test_token_lifetime_accepts_a_number_and_unit(tmp_path: Path, value: str) -> None:
     config = gerrit_config(tmp_path, {"type": "HTTP", "maxAuthTokenLifetime": value})
     assert auth_key(config, tmp_path, "maxAuthTokenLifetime") == [value]
 
 
-@pytest.mark.parametrize("value", [5, "5"])
-def test_token_count_accepts_a_whole_number(tmp_path: Path, value: Any) -> None:
+@pytest.mark.parametrize(
+    ("value", "rendered"),
+    [(5, "5"), ("5", "5"), (2147483647, "2147483647"), ("2147483647", "2147483647")],
+)
+def test_token_count_accepts_a_whole_number(
+    tmp_path: Path, value: Any, rendered: str
+) -> None:
     config = gerrit_config(tmp_path, {"type": "HTTP", "maxAuthTokensPerAccount": value})
-    assert auth_key(config, tmp_path, "maxAuthTokensPerAccount") == ["5"]
+    assert auth_key(config, tmp_path, "maxAuthTokensPerAccount") == [rendered]
 
 
 @pytest.mark.parametrize("value", [True, False])
@@ -498,7 +514,6 @@ def test_unset_token_keys_render_nothing(tmp_path: Path, key: str, value: Any) -
     assert auth_key(config, tmp_path, key) == []
 
 
-@pytest.mark.xfail(strict=True, reason="auth token values not yet validated")
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
@@ -510,6 +525,10 @@ def test_unset_token_keys_render_nothing(tmp_path: Path, key: str, value: Any) -
         ("maxAuthTokenLifetime", "-1d", BAD_LIFETIME),
         ("maxAuthTokenLifetime", "1.5d", BAD_LIFETIME),
         ("maxAuthTokenLifetime", " 1d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "01d", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "00min", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "9223372036854775808m", BAD_LIFETIME),
+        ("maxAuthTokenLifetime", "10000000000000000000y", BAD_LIFETIME),
         ("maxAuthTokenLifetime", ["1y"], BAD_LIFETIME),
         ("maxauthtokenlifetime", "banana", BAD_LIFETIME),
         ("maxAuthTokensPerAccount", 0, BAD_COUNT),
@@ -517,6 +536,10 @@ def test_unset_token_keys_render_nothing(tmp_path: Path, key: str, value: Any) -
         ("maxAuthTokensPerAccount", -1, BAD_COUNT),
         ("maxAuthTokensPerAccount", 1.5, BAD_COUNT),
         ("maxAuthTokensPerAccount", "ten", BAD_COUNT),
+        ("maxAuthTokensPerAccount", 2147483648, BAD_COUNT),
+        ("maxAuthTokensPerAccount", "2147483648", BAD_COUNT),
+        ("maxAuthTokensPerAccount", "10000000000", BAD_COUNT),
+        ("maxAuthTokensPerAccount", 3e9, BAD_COUNT),
         ("maxAuthTokensPerAccount", True, BAD_COUNT),
         ("maxAuthTokensPerAccount", [5], BAD_COUNT),
         ("MAXAUTHTOKENSPERACCOUNT", "ten", BAD_COUNT),
@@ -536,7 +559,6 @@ def test_bad_token_value_fails(
     assert message in proc.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="auth token values not yet validated")
 def test_password_fallback_refuses_set_string(tmp_path: Path) -> None:
     proc = template(
         tmp_path,

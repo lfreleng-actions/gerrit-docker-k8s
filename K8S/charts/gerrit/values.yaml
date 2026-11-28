@@ -81,6 +81,21 @@ auth:
   loginUrl: null
   logoutUrl: null
   loginText: null
+  # Authentication tokens, which replace HTTP passwords in Gerrit 3.13;
+  # null renders nothing and leaves Gerrit's default. See
+  # "Authentication tokens" in the chart README before changing them
+  # on an imported site.
+  # The longest lifetime of a new token: a whole number, without
+  # leading zeros, and a unit, such as 90d or 1 year. Unset means
+  # unlimited; existing tokens keep theirs.
+  maxAuthTokenLifetime: null
+  # Tokens an account may hold, expired ones included: 1 to
+  # 2147483647; Gerrit's default is 10.
+  maxAuthTokensPerAccount: null
+  # true or false. While true, Gerrit's default, an account's HTTP
+  # password keeps working until the account gets its first token.
+  # runtimeOverrides can set or remove it without a values change.
+  httpPasswordFallbackEnabled: null
   # SAML single sign-on through the saml library in the image
   # catalogue. Enabling it adds "saml" to the libraries site-init
   # copies, sets auth.type to HTTP and httpd.filterClass to the SAML
