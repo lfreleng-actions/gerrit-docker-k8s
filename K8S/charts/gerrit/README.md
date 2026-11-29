@@ -558,12 +558,12 @@ tool. A site the chart did not build, on a host of its own, needs a
 few more steps before its export imports cleanly:
 
 - Copy `scripts/gerrit-site-export.py` with its modules,
-  `gerrit_export_git.py` and `gerrit_export_host.py`, into one
-  directory on the host: every mode loads both from beside the tool,
-  and stops before writing anything when one is missing. Where the
-  host's Python is older than 3.8, or the host has no `zstd` program,
-  run the tool with a private interpreter, which `uv` fetches without
-  touching the system's:
+  `gerrit_export_git.py`, `gerrit_export_host.py` and
+  `gerrit_export_start.py`, into one directory on the host: every
+  mode loads them from beside the tool, and stops before writing
+  anything when one is missing. Where the host's Python is older than
+  3.8, or the host has no `zstd` program, run the tool with a private
+  interpreter, which `uv` fetches without touching the system's:
 
   ```sh
   uv run --no-project --python 3.14 gerrit-site-export.py backup --site <site> --out <dir> ...
@@ -1583,9 +1583,17 @@ refuses a path outside the site, and a path other than
 `etc/samlKeystore.jks` that names no file in the export, since it
 cannot then tell whether the Secret keeps the site's identity. A
 backup taken while a [profile](#profiles) with its own Secret was
-chosen names that profile's `etc/samlKeystore-<name>.jks`, which
-`site-import` compares with the keystore in that profile's Secret:
-restoring it needs the profile, with that Secret, in values.
+chosen names that profile's `etc/samlKeystore-<name>.jks`, and its
+manifest's `saml_profile` names the profile. `site-import` refuses
+an export unless that profile is the one the next start's `site-init`
+chooses: the one the runtime override `chart.saml.profile` names,
+rendered and, with its own keystore, mounted, or the default profile
+when the manifest names none. It then compares the export's keystore
+with the Secret of that profile, so restoring a profile's backup needs
+the profile, with that Secret, in values and the override set to it.
+An export whose manifest names no profile, such as one from a site
+outside the chart, has its keystore compared with the default
+Secret's, whatever its path.
 
 ## Upgrading Gerrit
 
@@ -2244,7 +2252,10 @@ categories set [`seLinux.level`](#selinux-level). Each run, on
    scheduled run retries. It skips a site holding
    `.chart/upgrade-pending` the same way, as an in-place upgrade
    that did not finish left it half-upgraded
-   ([Upgrading Gerrit](#upgrading-gerrit));
+   ([Upgrading Gerrit](#upgrading-gerrit)), and a site holding
+   `.chart/config-pending`, which `site-init` keeps from installing
+   `gerrit.config` until it has chosen the [SAML profile](#profiles),
+   so a start that stopped between the two leaves it;
 3. runs the export tool's `backup` mode on the site volume, mounted
    read-only, into a scratch `emptyDir`, with the git store that
    `gerrit.basePath` names on that volume; an absolute `basePath`
@@ -2255,7 +2266,13 @@ categories set [`seLinux.level`](#selinux-level). Each run, on
    the repositories consistent; it then reads the state file again
    and discards the export, succeeding, if the file changed, as an
    import such as a forced restore started meanwhile and the export
-   may hold part of each site;
+   may hold part of each site; it discards it the same way if
+   `.chart/saml-profile` or `etc/gerrit.config` changed, or
+   `.chart/config-pending` appeared, as Gerrit started meanwhile and
+   may have switched the [SAML profile](#profiles), so the export
+   could hold one profile's `[saml]` and the other's `saml_profile`;
+   the export tool fails such an export itself, and the run discards
+   that failure the same way;
 4. uploads `site.tar.zst`, `git.tar.zst` and then `manifest.json`
    with rclone to `s3://<bucket>/<prefix>/<backup>/`, the backup
    prefix being the UTC start time and a random run id, as
@@ -2498,7 +2515,13 @@ which in the toolbox shows only the toolbox's processes, so
 `gerrit-site-export final` runs the same check first and refuses while
 the Gerrit pod exists. `--i-stopped-writes` skips both checks, for
 writes stopped another way; `gerrit-site-export seed` runs while
-Gerrit serves.
+Gerrit serves. Every mode, like the scheduled backup, refuses a site
+holding `.chart/config-pending`, a start that has not finished
+choosing the [SAML profile](#profiles), and fails, writing and
+uploading no manifest, when a start rewrote `etc/gerrit.config`,
+`.chart/saml-profile` or that file during the export, as the export
+could then pair one profile's keystore with the other's
+`saml_profile`; run it again once Gerrit has started.
 
 The offline workflow:
 

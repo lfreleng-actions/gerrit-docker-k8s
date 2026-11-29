@@ -1165,11 +1165,20 @@ cannot read through. A repository store that is the site, or holds
 it, refuses every `--exclude`, since the store's copy would carry the
 path anyway.
 
-Every mode loads `scripts/gerrit_export_git.py` and
-`scripts/gerrit_export_host.py` from beside the tool, as the chart
-image installs them, so copy the three files to an existing Gerrit host
-together; without either module, the tool stops with an error before
-writing anything.
+Every mode loads `scripts/gerrit_export_git.py`,
+`scripts/gerrit_export_host.py` and `scripts/gerrit_export_start.py`
+from beside the tool, as the chart image installs them, so copy the
+four files to an existing Gerrit host together; without any one
+module, the tool stops with an error before writing anything.
+
+On a site the chart runs, each start rewrites `etc/gerrit.config` and
+`.chart/saml-profile`, the SAML profile the manifest's `saml_profile`
+names, holding `.chart/config-pending` in between. Every mode refuses a
+site holding that file, and fails, writing no manifest, when a start
+rewrote any of the three during the export, as its copy could then
+pair one profile's keystore with the other's name; export again once
+Gerrit has started. A site without `.chart`, which the chart never
+started, skips these checks.
 
 Before writing anything, every mode stops when a path the import
 needs (`etc/gerrit.config`, `etc/secure.config`, `git`,

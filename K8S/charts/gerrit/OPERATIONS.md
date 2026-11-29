@@ -170,9 +170,10 @@ rehearsal:
 
 ### Export the site
 
-`scripts/gerrit-site-export.py` needs its two modules,
-`gerrit_export_git.py` and `gerrit_export_host.py`, in the same
-directory. Copy all three to the source host. The root `README.md`,
+`scripts/gerrit-site-export.py` needs its three modules,
+`gerrit_export_git.py`, `gerrit_export_host.py` and
+`gerrit_export_start.py`, in the same directory. Copy all four to the
+source host. The root `README.md`,
 "Exporting a Gerrit Site", describes every option; the ones a
 migration uses:
 
@@ -414,6 +415,8 @@ reason in `.chart/site-state.json`.
 | `gerrit.serverId ... does not match the archive's` | `gerrit.serverId` differs from the source's | Copy the source's ID, or leave the value empty |
 | `the archive's gerrit.allProjects is` | The source renamed a system repository | Set the source's names in `gerrit.extraConfig` |
 | `differs from the SAML Secret's samlKeystore.jks` | The SAML Secret holds another keystore | Load the source's keystore into the Secret |
+| `SAML profile ...'s Secret` | A backup taken with a SAML profile chosen, whose Secret holds another keystore | Load that keystore into the profile's Secret |
+| `the archive holds ... and the next start would use ...` | The runtime override `chart.saml.profile` selects another SAML profile than the backup's, or its profile is not in values or its keystore not mounted | Add the backup's profile and its Secret to values and set `chart.saml.profile` to it, or to `""` for a backup with none |
 | `saml.keystorePath ... lies outside its site` | The source keeps its keystore outside the site | Move the keystore into the site and export again |
 | `SSH host key fingerprints ... do not match` | The host keys differ from the manifest | Export again from the stopped source |
 | `verification failed:` | A repository's refs differ from the manifest | Export again with `final` from the stopped source |
@@ -1196,6 +1199,62 @@ kubectl -n "$ns" rollout restart sts "$fullname"
 ```
 
 Add `--from-file=idp-metadata.xml=...` with `metadataFromSecret`.
+
+### Switch identity provider
+
+[SAML profiles](README.md#profiles) move a site to another identity
+provider with a runtime key, without a commit on the day:
+
+1. Add the profile under `auth.saml.profiles` in values, with its own
+   keystore Secret if the new identity provider trusts a different
+   key, and sync. Nothing changes for users yet. Register the service
+   provider with the new identity provider beforehand.
+2. If the new identity provider names groups differently, run the
+   group bridge of lfreleng-actions/lftools-uv#1185 as a dry run,
+   check what it would create, then run it again with `--apply`.
+3. If the profile uses a different keystore or service provider entity
+   ID from the one in use, first remove the stale service provider
+   metadata from `data/saml/` through the toolbox, as for
+   [Rotating the keystore](README.md#rotating-the-keystore), so the
+   module writes it again with the new certificate and entity ID. Then
+   set the key and restart. The pod reads the ConfigMap that
+   `runtimeOverrides.configMapName` names, or `<fullname>-overrides`
+   when that value is empty, so set `overrides` to that name. The
+   commands below create it when it does not exist yet, and
+   `kubectl patch` adds the key and keeps every other key it holds:
+
+   ```sh
+   overrides="$fullname-overrides"  # or runtimeOverrides.configMapName
+   kubectl -n "$ns" get "configmap/$overrides" ||
+     kubectl -n "$ns" create configmap "$overrides"
+   kubectl -n "$ns" patch "configmap/$overrides" --type merge \
+     -p '{"data":{"chart.saml.profile":"lfx"}}'
+   kubectl -n "$ns" rollout restart "statefulset/$fullname"
+   ```
+
+   `site-init` logs `SAML profile: lfx`. It logs and ignores a name
+   with no profile, and keeps the default profile.
+4. Log in through the web UI, and check a user's groups, under
+   *Settings*, *Groups*, or with `gerrit ls-groups --user <name>`.
+5. To roll back, set the key to `""` with the same `kubectl patch`,
+   or remove it with `kubectl -n "$ns" edit "configmap/$overrides"`,
+   and restart. When the profiles differ in keystore or entity ID,
+   remove the metadata from `data/saml/` again before the restart.
+
+A backup taken while `chart.saml.profile` names a profile with its own
+Secret carries that profile's keystore; keep the profile and its Secret
+in values for as long as you might restore that backup. Before
+restoring it, set `chart.saml.profile` to the backup's profile, or to
+`""` for a backup taken with none: `site-import` refuses a backup
+whose profile the next start would not choose. A backup that a start
+overlaps discards its export, and one that finds a start stopped
+before choosing the profile, with `.chart/config-pending` on the site,
+skips; the next one retries. A direct `gerrit-site-export` from the
+toolbox refuses both, writing no manifest; run it again once Gerrit
+has started.
+
+This needs `runtimeOverrides.enabled`; see
+[Runtime overrides](README.md#runtime-overrides).
 
 ### Rotate replication keys and tracker credentials
 
