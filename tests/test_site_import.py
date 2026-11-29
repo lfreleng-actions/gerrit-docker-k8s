@@ -455,27 +455,9 @@ def manifest_with(path: Path, **changes: Any) -> Path:
             "encrypted archives are not supported yet",
         ),
         ({"ssh_host_keys": None}, "lacks git.repositories or ssh_host_keys"),
-        pytest.param(
-            {"saml_profile": 7},
-            "is not a SAML profile name",
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
-        pytest.param(
-            {"saml_profile": ""},
-            "is not a SAML profile name",
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
-        pytest.param(
-            {"saml_profile": "lfx/../x"},
-            "is not a SAML profile name",
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
+        ({"saml_profile": 7}, "is not a SAML profile name"),
+        ({"saml_profile": ""}, "is not a SAML profile name"),
+        ({"saml_profile": "lfx/../x"}, "is not a SAML profile name"),
     ],
 )
 def test_manifest_is_refused(
@@ -2700,7 +2682,6 @@ def choose_profile(pod: dict[str, Any], name: str | None) -> dict[str, str]:
     return {"SITE_IMPORT_RUNTIME_OVERRIDES": str(overrides)}
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @needs_tools
 def test_profile_keystore_is_compared_with_its_secret(
     pod: dict[str, Any],
@@ -2726,7 +2707,6 @@ def test_profile_keystore_is_compared_with_its_secret(
     assert run_main(import_env(pod, export, **extra), monkeypatch)[1] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @needs_tools
 @pytest.mark.parametrize(
     ("archived", "chosen", "message"),
@@ -2783,7 +2763,6 @@ def test_profile_the_next_start_uses_must_be_the_archives(
     assert sorted(p.name for p in pod["site"].iterdir()) == [".chart"]
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @needs_tools
 def test_restored_profile_starts_with_the_archives_identity(
     pod: dict[str, Any],
@@ -3024,7 +3003,6 @@ def test_unexpected_error_mid_import_records_failed(
     assert "Traceback" not in (pod["site"] / ".chart" / "site-state.json").read_text()
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_config_report_names_the_saml_profiles(tmp_path: Path) -> None:
     load()
     module = sys.modules["site_import_config"]

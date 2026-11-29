@@ -78,6 +78,12 @@ data:
   lfs.config: ""
   {{- end }}
   {{- end }}
+  {{- /* Each SAML profile's whole [saml] section, which site-init puts
+  in place of gerrit.config's when chart.saml.profile names it */}}
+  {{- range $name, $profile := include "gerrit.samlProfiles" . | fromJson }}
+  saml-profile-{{ $name }}.config: |
+    {{- include "gerrit.configSection" (dict "name" "saml" "values" $profile.config) | trim | nindent 4 }}
+  {{- end }}
 {{- if .Values.replication.enabled }}
 ---
 # Mounted in /var/gerrit/.ssh as known_hosts2, which the SSH client

@@ -249,6 +249,7 @@ Argo CD; `K8S/docs/DESIGN.md` section 6 explains its settings.
 | `auth.saml.*Attr`, `.computedDisplayName`, `.maxAuthLifetime` | See `values.yaml` | The `[saml]` keys of the same name             |
 | `auth.saml.useNameQualifier`             | `null`                           | `false` ignores the IdP's NameQualifier; see [SAML](#saml) |
 | `auth.saml.memberOfAttr`                 | `null`                           | Group membership sync, off when unset; see [Group membership sync](#group-membership-sync) |
+| `auth.saml.profiles`                     | `{}`                             | Named alternative `[saml]` settings; see [Profiles](#profiles) |
 | `runtimeOverrides.enabled`               | `false`                          | Mounts the operator-owned overrides ConfigMap; see [Runtime overrides](#runtime-overrides) |
 | `runtimeOverrides.configMapName`         | `""`                             | `""` for `<fullname>-overrides`                            |
 | `replication.enabled`                    | `false`                          | See [Replication](#replication)                            |
@@ -1473,6 +1474,69 @@ Each user moves from the old group to the new one only at their next
 web login; until then they keep the rights the old group's rules
 grant.
 
+Access rules name groups by UUID and resolve included groups, so
+creating `saml/<new name>` and including it in `saml/<old name>` keeps
+the old rules working with either name, for example when switching to
+a [profile](#profiles) whose identity provider names groups
+differently. lfreleng-actions/lftools-uv#1185 adds a command that sets
+this up for every committee of a project.
+
+### Profiles
+
+`auth.saml.profiles` holds named alternatives to the `[saml]` settings
+above, the default profile, so that a site can move to another
+identity provider without a commit on the day:
+
+```yaml
+auth:
+  saml:
+    metadataUrl: https://idp-a.example.org/metadata
+    memberOfAttr: memberOf
+    profiles:
+      lfx:
+        metadataUrl: https://idp-b.example.org/metadata
+        serviceProviderEntityId: SAML2Client
+        memberOfAttr: Groups
+        existingSecret: lfx-saml   # optional; omit to keep the default keystore
+```
+
+Each profile's keys are merged over the default profile's, and the
+render checks the result as it checks the default: exactly one of
+`metadataUrl` and `metadataFromSecret`, an `http://` or `https://`
+URL. Setting either metadata key in a profile replaces both of the
+default's; a `null` value removes the default's key from the profile.
+For `serviceProviderEntityId`, `null` renders no key, so the module
+uses its own default, while `""` keeps `gerrit.canonicalWebUrl`.
+A profile name is lower-case letters, digits and hyphens, at most 58
+characters, and not `default`; a profile cannot set `enabled`.
+
+The chart renders each profile's whole `[saml]` section as
+`saml-profile-<name>.config` beside `gerrit.config`, and allows egress
+to every profile's metadata URL port, so neither needs a change on the
+day. A profile that names its own `existingSecret` takes its keystore
+and its passwords from that Secret's `samlKeystore.jks`,
+`keystore-password` and `private-key-password`; one with
+`metadataFromSecret` reads `idp-metadata.xml` from its Secret, mounted
+at `etc/saml-idp-metadata-<name>.xml`. A profile without its own Secret
+uses the default profile's keystore and passwords. While a profile with
+its own Secret is chosen, `site-init` copies that keystore at each
+start to `etc/samlKeystore-<name>.jks` on the site volume, owner-only,
+so the [backup](#backups) carries the keystore Gerrit uses; any other
+start removes the copy. When the Secret's keystore cannot be read,
+`site-init` logs it and keeps the default profile. The chart owns
+`etc/samlKeystore-<name>.jks` for every profile name. Each profile's identity provider must already trust the
+service provider's key, the same keystore or the profile's own, and
+know its entity ID and callback URL, as the
+[checklist](#identity-provider-checklist) below lists.
+
+The [runtime override](#runtime-overrides) `chart.saml.profile`
+chooses the profile at the next start: `site-init` replaces the
+`[saml]` section with the profile's, and `render-config` writes that
+profile's keystore passwords to `secure.config`. Clearing the key, or
+removing it, rolls back to the default profile at the next start. The
+switch replaces the whole `[saml]` section, so `[saml]` keys set
+through `gerrit.extraConfig` apply to the default profile only.
+
 ### Identity provider checklist
 
 - **Assertion consumer service URL:**
@@ -1517,7 +1581,11 @@ names, `etc/samlKeystore.jks` when unset, relative to the site or
 absolute within the exported site directory or `/var/gerrit`. It
 refuses a path outside the site, and a path other than
 `etc/samlKeystore.jks` that names no file in the export, since it
-cannot then tell whether the Secret keeps the site's identity.
+cannot then tell whether the Secret keeps the site's identity. A
+backup taken while a [profile](#profiles) with its own Secret was
+chosen names that profile's `etc/samlKeystore-<name>.jks`, which
+`site-import` compares with the keystore in that profile's Secret:
+restoring it needs the profile, with that Secret, in values.
 
 ## Upgrading Gerrit
 
@@ -1608,6 +1676,7 @@ values make. Only these keys are accepted:
 - `auth.loginText`
 - `auth.httpPasswordFallbackEnabled`
 - `chart.siteUpgrade.mode`
+- `chart.saml.profile`
 
 `auth.httpPasswordFallbackEnabled` takes `true` or `false`; see
 [Authentication tokens](#authentication-tokens). An empty value
@@ -1621,6 +1690,13 @@ chart's own steps and never reaches `gerrit.config`.
 `siteUpgrade.mode`; see [Upgrading Gerrit](#upgrading-gerrit). An
 empty value leaves `siteUpgrade.mode` in force, and any other value is
 logged, without the value, and ignored.
+
+`chart.saml.profile` names one of `auth.saml.profiles` and switches
+`[saml]` to that profile; see [Profiles](#profiles). An empty value
+keeps the default profile. A name the render holds no profile for is
+logged and ignored, and a value that is not a profile name is logged
+without the value and ignored, so a typing mistake keeps the default
+profile and never breaks sign-in.
 
 `site-init` logs each key it sets or removes, with its value. It
 ignores any other key, logging only its name. The chart's derived

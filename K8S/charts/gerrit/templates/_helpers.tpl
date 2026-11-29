@@ -1000,27 +1000,127 @@ HTTP
 {{- default (printf "%s-saml" (include "gerrit.fullname" .)) .Values.auth.saml.existingSecret -}}
 {{- end -}}
 
-{{/* The [saml] section of gerrit.config as JSON. The keystore and
-the identity provider's metadata file are mounted from the Secret into
-etc/; the passwords go to secure.config. Fails unless exactly one
-metadata source is set. */}}
+{{/* The [saml] section of gerrit.config as JSON, for the default
+profile. See gerrit.samlSection. */}}
 {{- define "gerrit.samlConfig" -}}
-{{- $saml := .Values.auth.saml -}}
+{{- include "gerrit.samlSection" (dict
+  "root" .
+  "saml" .Values.auth.saml
+  "where" "auth.saml"
+  "keystorePath" "etc/samlKeystore.jks"
+  "metadataPath" "etc/saml-idp-metadata.xml") -}}
+{{- end -}}
+
+{{/* One profile's [saml] section as JSON, from a dict: "root", the
+chart's context; "saml", the profile's values; "where", the values
+path failures name; and "keystorePath" and "metadataPath", the site
+paths of the keystore and the identity provider's metadata file the
+pod mounts from the profile's Secret. The passwords go to
+secure.config. serviceProviderEntityId defaults to
+gerrit.canonicalWebUrl, unless "profile" is true and the profile set it
+to null, which renders no key. Fails unless exactly one metadata
+source is set. */}}
+{{- define "gerrit.samlSection" -}}
+{{- $saml := .saml -}}
+{{- $where := .where -}}
 {{- $url := toString (default "" $saml.metadataUrl) -}}
 {{- if and $url $saml.metadataFromSecret -}}
-{{- fail "auth.saml: set metadataUrl or metadataFromSecret, not both" -}}
+{{- fail (printf "%s: set metadataUrl or metadataFromSecret, not both" $where) -}}
 {{- end -}}
 {{- if not (or $url $saml.metadataFromSecret) -}}
-{{- fail "auth.saml: set metadataUrl or metadataFromSecret" -}}
+{{- fail (printf "%s: set metadataUrl or metadataFromSecret" $where) -}}
 {{- end -}}
 {{- if and $url (not (regexMatch "^(?i)https?://[^/]" $url)) -}}
-{{- fail "auth.saml.metadataUrl must be an http:// or https:// URL" -}}
+{{- fail (printf "%s.metadataUrl must be an http:// or https:// URL" $where) -}}
 {{- end -}}
-{{- $values := omit $saml "enabled" "existingSecret" "metadataUrl" "metadataFromSecret" "serviceProviderEntityId" -}}
-{{- $_ := set $values "keystorePath" "etc/samlKeystore.jks" -}}
-{{- $_ := set $values "metadataPath" (ternary "etc/saml-idp-metadata.xml" $url (empty $url)) -}}
-{{- $_ := set $values "serviceProviderEntityId" (default (include "gerrit.canonicalWebUrl" .) $saml.serviceProviderEntityId) -}}
+{{- $values := omit $saml "enabled" "profiles" "existingSecret" "metadataUrl" "metadataFromSecret" "serviceProviderEntityId" -}}
+{{- $_ := set $values "keystorePath" .keystorePath -}}
+{{- $_ := set $values "metadataPath" (ternary .metadataPath $url (empty $url)) -}}
+{{- if not (and .profile (hasKey $saml "serviceProviderEntityId") (kindIs "invalid" $saml.serviceProviderEntityId)) -}}
+{{- $_ := set $values "serviceProviderEntityId" (default (include "gerrit.canonicalWebUrl" .root) $saml.serviceProviderEntityId) -}}
+{{- end -}}
 {{- toJson $values -}}
+{{- end -}}
+
+{{/* auth.saml.profiles as JSON, by name, each with "saml", the
+profile's values merged over the default profile's; "secret", the
+Secret holding its keystore and passwords; "own", true when that is
+the profile's own existingSecret rather than the default profile's;
+and "config", its [saml] section as gerrit.samlSection renders it.
+Each key a profile sets replaces the default's, null included, which
+renders no key; metadataUrl and metadataFromSecret are one setting, so
+a profile that sets either replaces both. Empty unless SAML is
+enabled. Fails on a name that is not lower-case letters, digits and
+hyphens, on "default", on a profile that is not a map or sets enabled
+or profiles, and on any check the default profile must pass. A null
+profile is an empty map; false, 0, "" or a list is not. */}}
+{{- define "gerrit.samlProfiles" -}}
+{{- $profiles := dict -}}
+{{- if include "gerrit.samlEnabled" . -}}
+{{- $root := . -}}
+{{- $default := omit .Values.auth.saml "enabled" "profiles" "existingSecret" -}}
+{{- range $name, $profile := (default dict .Values.auth.saml.profiles) }}
+{{- $where := printf "auth.saml.profiles.%s" $name -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$" $name) }}
+{{- fail (printf "auth.saml.profiles: the name %q must be lower-case letters, digits and hyphens, start and end with a letter or digit, and be at most 58 characters" $name) -}}
+{{- end }}
+{{- if eq $name "default" }}
+{{- fail "auth.saml.profiles: \"default\" names the keys of auth.saml itself; give the profile another name" -}}
+{{- end }}
+{{- if kindIs "invalid" $profile }}
+{{- $profile = dict -}}
+{{- end }}
+{{- if not (kindIs "map" $profile) }}
+{{- fail (printf "%s must be a map of [saml] keys" $where) -}}
+{{- end }}
+{{- if or (hasKey $profile "enabled") (hasKey $profile "profiles") }}
+{{- fail (printf "%s cannot set enabled or profiles: auth.saml.enabled covers every profile" $where) -}}
+{{- end }}
+{{- $saml := deepCopy $default -}}
+{{- if or (hasKey $profile "metadataUrl") (hasKey $profile "metadataFromSecret") }}
+{{- $saml = omit $saml "metadataUrl" "metadataFromSecret" -}}
+{{- end }}
+{{- range $key, $value := omit $profile "existingSecret" }}
+{{- $_ := set $saml $key $value -}}
+{{- end }}
+{{- $own := toString (default "" $profile.existingSecret) -}}
+{{- $config := include "gerrit.samlSection" (dict
+  "root" $root
+  "saml" $saml
+  "where" $where
+  "profile" true
+  "keystorePath" (ternary (printf "etc/samlKeystore-%s.jks" $name) "etc/samlKeystore.jks" (ne $own ""))
+  "metadataPath" (printf "etc/saml-idp-metadata-%s.xml" $name)) | fromJson -}}
+{{- $_ := set $profiles $name (dict
+  "saml" $saml
+  "secret" (default (include "gerrit.samlSecretName" $root) $own)
+  "own" (ne $own "")
+  "config" $config) -}}
+{{- end }}
+{{- end -}}
+{{- toJson $profiles -}}
+{{- end -}}
+
+{{/* The volume mounts of each SAML profile's own keystore, as
+samlKeystore-<name>.jks under "path", taking a dict of "profiles",
+gerrit.samlProfiles parsed, and "path"; empty when no profile has its
+own Secret. site-init copies the chosen profile's into the site, and
+site-import compares an archive's profile keystore with it. */}}
+{{- define "gerrit.samlProfileKeystoreMounts" -}}
+{{- range $name, $profile := .profiles }}
+{{- if $profile.own }}
+- name: saml-{{ $name }}
+  mountPath: {{ printf "%s/samlKeystore-%s.jks" $.path $name }}
+  subPath: samlKeystore.jks
+  readOnly: true
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* A profile name as an environment variable suffix: upper case,
+with each hyphen an underscore; site-init's names never hold one */}}
+{{- define "gerrit.samlProfileEnv" -}}
+{{- upper . | replace "-" "_" -}}
 {{- end -}}
 
 {{/* Scans gerrit.extraConfig, taken as the context, for the
@@ -1237,14 +1337,25 @@ gerrit.configKeys does, so it passes. */}}
 {{- default (printf "%s-overrides" (include "gerrit.fullname" .)) .Values.runtimeOverrides.configMapName -}}
 {{- end -}}
 
-{{/* TCP port of auth.saml.metadataUrl when the NetworkPolicy needs a
-rule for it: set, enabled and not 443, which is always allowed; else
-empty */}}
-{{- define "gerrit.samlEgressPort" -}}
+{{/* TCP ports of the metadata URLs of auth.saml and of each of its
+profiles, when SAML is enabled, other than 443, which the
+NetworkPolicy always allows, as a JSON list; so a switch of profile
+needs no policy change */}}
+{{- define "gerrit.samlEgressPorts" -}}
+{{- $ports := list -}}
 {{- if include "gerrit.samlEnabled" . -}}
-{{- $port := include "gerrit.urlPort" .Values.auth.saml.metadataUrl | int -}}
-{{- if and $port (ne $port 443) }}{{ $port }}{{ end -}}
+{{- $urls := list .Values.auth.saml.metadataUrl -}}
+{{- range (include "gerrit.samlProfiles" . | fromJson) }}
+{{- $urls = append $urls .saml.metadataUrl -}}
+{{- end }}
+{{- range $url := $urls }}
+{{- $port := include "gerrit.urlPort" $url | int -}}
+{{- if and $port (ne $port 443) }}
+{{- $ports = append $ports $port -}}
+{{- end }}
+{{- end }}
 {{- end -}}
+{{- toJson (uniq $ports) -}}
 {{- end -}}
 
 {{/* TCP port a URL reaches: the port it names, or else its scheme's

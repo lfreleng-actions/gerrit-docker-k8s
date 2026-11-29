@@ -5,6 +5,7 @@ SPDX-FileCopyrightText: 2026 The Linux Foundation
 {{- $fullname := include "gerrit.fullname" . }}
 {{- $versionPath := printf "%s/config/server/version" (include "gerrit.urlPrefix" .) }}
 {{- $readinessPath := include "gerrit.readinessProbePath" . }}
+{{- $samlProfiles := include "gerrit.samlProfiles" . | fromJson }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -130,6 +131,12 @@ spec:
             - name: SITE_IMPORT_SAML_KEYSTORE
               value: /saml/samlKeystore.jks
             {{- end }}
+            {{- if and $samlProfiles .Values.runtimeOverrides.enabled }}
+            # The profile site-init will choose, which an import checks
+            # against the one the archive was exported with
+            - name: SITE_IMPORT_RUNTIME_OVERRIDES
+              value: /runtime-overrides
+            {{- end }}
           securityContext:
             {{- include "gerrit.containerSecurityContext" . | nindent 12 }}
           resources:
@@ -162,6 +169,14 @@ spec:
               mountPath: /saml/samlKeystore.jks
               subPath: samlKeystore.jks
               readOnly: true
+            {{- with include "gerrit.samlProfileKeystoreMounts" (dict "profiles" $samlProfiles "path" "/saml") | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- if and $samlProfiles .Values.runtimeOverrides.enabled }}
+            - name: runtime-overrides
+              mountPath: /runtime-overrides
+              readOnly: true
             {{- end }}
         - name: site-init
           image: {{ include "gerrit.image" . }}
@@ -180,6 +195,10 @@ spec:
             {{- if .Values.runtimeOverrides.enabled }}
             - name: GERRIT_RUNTIME_OVERRIDES
               value: /runtime-overrides
+            {{- end }}
+            {{- if include "gerrit.samlProfileKeystoreMounts" (dict "profiles" $samlProfiles "path" "/saml-keystores") }}
+            - name: GERRIT_SAML_KEYSTORES
+              value: /saml-keystores
             {{- end }}
             - name: SITE_UPGRADE_MODE
               value: {{ include "gerrit.siteUpgradeMode" . | quote }}
@@ -221,6 +240,9 @@ spec:
               mountPath: /runtime-overrides
               readOnly: true
             {{- end }}
+            {{- with include "gerrit.samlProfileKeystoreMounts" (dict "profiles" $samlProfiles "path" "/saml-keystores") | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
         - name: render-config
           image: {{ include "gerrit.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -252,6 +274,23 @@ spec:
                 secretKeyRef:
                   name: {{ include "gerrit.samlSecretName" . }}
                   key: private-key-password
+            {{- range $name, $profile := $samlProfiles }}
+            {{- if $profile.own }}
+            # The passwords of SAML profile {{ $name }}'s own Secret;
+            # render-config writes them while site-init records that
+            # chart.saml.profile chose the profile
+            - name: GERRIT_SAML_KEYSTORE_PASSWORD_{{ include "gerrit.samlProfileEnv" $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $profile.secret | quote }}
+                  key: keystore-password
+            - name: GERRIT_SAML_PRIVATE_KEY_PASSWORD_{{ include "gerrit.samlProfileEnv" $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $profile.secret | quote }}
+                  key: private-key-password
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if include "gerrit.itsJiraEnabled" . }}
             - name: GERRIT_ITS_JIRA_USERNAME
@@ -368,6 +407,14 @@ spec:
               subPath: idp-metadata.xml
               readOnly: true
             {{- end }}
+            {{- range $name, $profile := $samlProfiles }}
+            {{- if $profile.saml.metadataFromSecret }}
+            - name: {{ ternary (printf "saml-%s" $name) "saml" $profile.own }}
+              mountPath: /var/gerrit/{{ $profile.config.metadataPath }}
+              subPath: idp-metadata.xml
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- end }}
       volumes:
         - name: config
@@ -426,6 +473,14 @@ spec:
           secret:
             secretName: {{ include "gerrit.samlSecretName" . }}
             defaultMode: 0400
+        {{- range $name, $profile := $samlProfiles }}
+        {{- if $profile.own }}
+        - name: saml-{{ $name }}
+          secret:
+            secretName: {{ $profile.secret | quote }}
+            defaultMode: 0400
+        {{- end }}
+        {{- end }}
         {{- end }}
         {{- if .Values.runtimeOverrides.enabled }}
         # Operator-owned and never rendered by the chart; a missing

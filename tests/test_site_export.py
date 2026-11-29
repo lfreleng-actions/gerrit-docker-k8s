@@ -378,24 +378,7 @@ def test_final_manifest_contents(site: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(
     ("recorded", "expected"),
-    [
-        pytest.param(
-            "lfx\n",
-            "lfx",
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
-        pytest.param(
-            "lfx-2",
-            "lfx-2",
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
-        ("", None),
-        ("\n", None),
-    ],
+    [("lfx\n", "lfx"), ("lfx-2", "lfx-2"), ("", None), ("\n", None)],
 )
 def test_manifest_records_the_chosen_saml_profile(
     site: dict[str, Any], recorded: str, expected: str | None
@@ -426,9 +409,6 @@ def test_manifest_skips_a_linked_saml_profile(
     assert "saml_profile" not in export_ok(site, "final")
 
 
-START_XFAIL = pytest.mark.xfail(
-    strict=True, reason="#428: the export does not yet guard against a start"
-)
 # A start of the chart's site-init during the copy, run in the site
 STARTS = {
     "record removed": "rm -f .chart/saml-profile",
@@ -448,7 +428,6 @@ def start_during_copy(site: dict[str, Any], tmp_path: Path, start: str) -> str:
     return tool_path(tmp_path, fakes={"rsync": body, "zstd": FAKE_ZSTD})
 
 
-@START_XFAIL
 @pytest.mark.parametrize("mode", ["seed", "backup"])
 @pytest.mark.parametrize("start", list(STARTS))
 def test_export_fails_when_a_start_overlaps_it(
@@ -474,7 +453,6 @@ def test_export_of_a_site_without_chart_ignores_a_config_edit(
     assert "saml_profile" not in export_ok(site, "seed", env=env)
 
 
-@START_XFAIL
 @pytest.mark.parametrize("mode", ["seed", "final"])
 def test_export_refuses_a_start_that_did_not_finish(
     site: dict[str, Any], mode: str
@@ -3349,7 +3327,6 @@ def test_every_mode_names_a_missing_module(
     assert not site["out"].exists()
 
 
-@START_XFAIL
 def test_every_mode_names_a_missing_start_module(
     site: dict[str, Any], tmp_path: Path
 ) -> None:

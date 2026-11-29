@@ -79,11 +79,13 @@ spec:
         {{- end }}
     {{- end }}
     {{- end }}
-    {{- with include "gerrit.samlEgressPort" . }}
+    {{- with include "gerrit.samlEgressPorts" . | fromJsonArray }}
     # The SAML identity provider's metadata URL
     - ports:
+        {{- range . }}
         - protocol: TCP
           port: {{ int . }}
+        {{- end }}
     {{- end }}
     {{- with include "gerrit.siteImportEgressPorts" . | fromJsonArray }}
     # The https or s3 source site-import fetches the export from

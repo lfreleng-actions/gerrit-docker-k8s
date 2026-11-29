@@ -4,7 +4,7 @@
 Usage: python3 scripts/gerrit-site-export.py <seed|final|backup> --out <dir> [options]
 
 Copy a Gerrit site to <out>/site and <out>/git with manifest.json; stdlib, Python 3.8+.
-Every mode needs gerrit_export_git.py and gerrit_export_host.py beside the tool.
+Needs gerrit_export_git.py, gerrit_export_host.py, gerrit_export_start.py beside it.
   seed                Incremental rsync; safe while Gerrit runs, and to re-run.
   final               Last rsync, --checksum; refused while Gerrit may serve the site.
   backup              Packed live final: git checks repositories; db/, data/ (H2 flags,
@@ -72,8 +72,8 @@ ARCHIVES = [f"{p}.tar.zst{s}" for p in PARTS for s in ("", ".age", ".gpg")]
 VERSION_JAR = "WEB-INF/lib/com_google_gerrit_common_libversion.jar"
 VERSION_FILE = "com/google/gerrit/common/Version"  # In VERSION_JAR.
 HEAD_PROBES = (["symbolic-ref", "-q", "HEAD"], ["rev-parse", "--verify", "HEAD^0"])
-# Each .py beside this tool: repositories, --exclude, --upload-urls; links, packing.
-COMPANION, HOST = COMPANIONS = ("gerrit_export_git", "gerrit_export_host")
+COMPANIONS = ("gerrit_export_git", "gerrit_export_host", "gerrit_export_start")
+COMPANION, HOST, START = COMPANIONS  # Repos, excludes, URLs; links, packing; starts.
 FOR_EACH_REF = ["for-each-ref", "--format=%(refname) %(objectname) %(*objectname)"]
 
 
@@ -317,6 +317,7 @@ def build_manifest(opts: Any, site: str, git_dir: str, out: Path) -> dict[str, A
     size = {n: sum(os.lstat(p).st_size for p in tree_paths(out / n)) for n in PARTS}
     git = {"path": git_dir, "bytes": size["git"]}
     h2 = {"final": "stopped", "backup": "best-effort"}.get(opts.mode)
+    profile = importlib.import_module(START).saml_profile(site, opts.started)
     return {
         "schema": 1,
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -328,6 +329,7 @@ def build_manifest(opts: Any, site: str, git_dir: str, out: Path) -> dict[str, A
         "ssh_host_keys": keys,
         "excluded": opts.excluded,
         **({"dropped_links": opts.dropped} if opts.dropped else {}),
+        **({"saml_profile": profile} if profile else {}),
     }
 
 
@@ -380,6 +382,7 @@ def main(argv: list[str]) -> None:
         refuse_unsafe(path, regular=path in outputs)
     if opts.mode == "final" and not opts.i_stopped_writes:
         host.refuse_running(site)
+    opts.started = importlib.import_module(START).snapshot(site)  # Before the copy
     names = left_out(opts, site, git_dir, git_given)
     store = names[len(opts.excluded) :]  # The repository store, packed as git/.
     needed = importlib.import_module(COMPANION).protected(site)

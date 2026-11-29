@@ -355,7 +355,6 @@ def config_pending(env: dict[str, str]) -> Path:
     return Path(env["GERRIT_SITE"]) / ".chart" / "config-pending"
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_start_stopped_before_choosing_the_profile_stays_pending(
     saml_site: dict[str, str],
 ) -> None:
@@ -374,7 +373,6 @@ def test_start_stopped_before_choosing_the_profile_stays_pending(
     assert not config_pending(saml_site).exists()
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_saml_profile_replaces_the_section(saml_site: dict[str, str]) -> None:
     mount_configmap(saml_site, {"chart.saml.profile": "lfx\n"})
     proc = run_site_init(saml_site)
@@ -395,7 +393,6 @@ def test_saml_profile_replaces_the_section(saml_site: dict[str, str]) -> None:
     assert stat.S_IMODE(keystore.stat().st_mode) & 0o077 == 0
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize("data", [{}, {"chart.saml.profile": ""}])
 def test_empty_saml_profile_keeps_the_default(
     saml_site: dict[str, str], data: dict[str, str]
@@ -412,7 +409,6 @@ def test_empty_saml_profile_keeps_the_default(
     assert "SAML profile" not in proc.stdout + proc.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize(
     ("value", "logged"),
     [
@@ -436,7 +432,6 @@ def test_unknown_saml_profile_keeps_the_default(
     assert "not-for-the-log" not in proc.stdout + proc.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_saml_profile_and_other_overrides_both_apply(
     saml_site: dict[str, str],
 ) -> None:
@@ -447,7 +442,6 @@ def test_saml_profile_and_other_overrides_both_apply(
     assert installed(saml_site, "saml.memberOfAttr") == ["Groups"]
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_saml_profile_without_its_keystore_keeps_the_default(
     saml_site: dict[str, str],
 ) -> None:
@@ -463,7 +457,6 @@ def test_saml_profile_without_its_keystore_keeps_the_default(
     assert "SAML profile lfx: its keystore is not mounted" in proc.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_saml_profile_sharing_the_keystore_copies_none(
     saml_site: dict[str, str],
 ) -> None:

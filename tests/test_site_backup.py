@@ -921,7 +921,6 @@ def rewrite(path: Path, text: str | None) -> None:
         path.write_text(text)
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @needs_tools
 @pytest.mark.parametrize(
     ("name", "text"),
@@ -969,9 +968,6 @@ def test_backup_discards_an_export_a_start_overlapped(
     assert not (Path(world["env"]["SITE_BACKUP_SCRATCH"]) / "export").exists()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="#428: a backup fails when the export tool refuses a start"
-)
 def test_backup_discards_an_export_the_tool_refused_for_a_start(
     world: dict[str, Any],
     source: Path,
@@ -1015,7 +1011,6 @@ def test_backup_still_fails_an_export_no_start_overlapped(
     assert "the site export failed" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_backup_skips_a_start_that_did_not_finish(
     world: dict[str, Any],
     source: Path,

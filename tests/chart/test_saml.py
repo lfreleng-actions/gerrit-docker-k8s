@@ -509,14 +509,12 @@ def profile_values(**profiles: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_profiles_leave_the_default_profile_unchanged(tmp_path: Path) -> None:
     without = render(tmp_path, saml_values("url", memberOfAttr="memberOf"))
     docs = render(tmp_path, profile_values())
     assert gerrit_config(docs) == gerrit_config(without)
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize("name", sorted(PROFILES))
 def test_profile_section_matches_golden(tmp_path: Path, name: str) -> None:
     config = find(render(tmp_path, profile_values()), "ConfigMap", "gerrit-config")
@@ -530,7 +528,6 @@ def test_profile_section_matches_golden(tmp_path: Path, name: str) -> None:
     assert text == read_golden(golden)
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize(
     ("default", "profile", "expected"),
     [
@@ -559,7 +556,6 @@ def test_profile_null_entity_id_is_left_out(
     assert read.stdout == ("" if expected is None else f"{expected}\n")
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_profile_secrets_are_mounted_and_passed(tmp_path: Path) -> None:
     docs = render(tmp_path, profile_values())
     gerrit = container(docs, "gerrit")
@@ -632,18 +628,7 @@ def test_profile_secrets_are_mounted_and_passed(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("profiles", "overrides", "mounted"),
-    [
-        pytest.param(
-            True,
-            True,
-            True,
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
-        ),
-        (True, False, False),
-        (False, True, False),
-    ],
+    [(True, True, True), (True, False, False), (False, True, False)],
 )
 def test_site_import_reads_the_profile_site_init_chooses(
     tmp_path: Path, profiles: bool, overrides: bool, mounted: bool
@@ -663,7 +648,6 @@ def test_site_import_reads_the_profile_site_init_chooses(
     assert (mount in importer["volumeMounts"]) is mounted
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize("secret", ["1234", "true", "null"])
 def test_profile_secret_name_stays_a_string(tmp_path: Path, secret: str) -> None:
     docs = render(tmp_path, profile_values(lfx={"existingSecret": secret}))
@@ -681,7 +665,6 @@ def test_profile_secret_name_stays_a_string(tmp_path: Path, secret: str) -> None
     assert refs == [secret, secret]
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_egress_reaches_every_profile_metadata_url(tmp_path: Path) -> None:
     values = profile_values(
         **PROFILES, other={"metadataUrl": "http://idp-c.example.org/metadata"}
@@ -689,7 +672,6 @@ def test_egress_reaches_every_profile_metadata_url(tmp_path: Path) -> None:
     assert egress_ports(render(tmp_path, values)) == {53, 443, 80, 8443}
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 @pytest.mark.parametrize(
     ("profiles", "message"),
     [
@@ -732,16 +714,13 @@ def test_invalid_profile_fails(
     ("profile", "env", "expected"),
     [
         # A profile with its own Secret writes that Secret's passwords
-        pytest.param(
+        (
             "lfx",
             {
                 "GERRIT_SAML_KEYSTORE_PASSWORD_LFX": "lfx-keystore-pass",
                 "GERRIT_SAML_PRIVATE_KEY_PASSWORD_LFX": "lfx-private-pass",
             },
             ["lfx-keystore-pass", "lfx-private-pass"],
-            marks=pytest.mark.xfail(
-                strict=True, reason="SAML profiles not yet implemented"
-            ),
         ),
         # One sharing the default profile's Secret keeps its passwords
         ("fallback", {}, ["default-keystore-pass", "default-private-pass"]),
@@ -775,7 +754,6 @@ def test_profile_passwords_land_in_secure_config(
     assert not any(value in proc.stdout + proc.stderr for value in expected)
 
 
-@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
 def test_profile_passwords_keep_trailing_newlines(site: Path) -> None:
     (site / ".chart").mkdir()
     (site / ".chart" / "saml-profile").write_text("lfx\n", encoding="utf-8")
