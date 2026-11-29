@@ -455,6 +455,27 @@ def manifest_with(path: Path, **changes: Any) -> Path:
             "encrypted archives are not supported yet",
         ),
         ({"ssh_host_keys": None}, "lacks git.repositories or ssh_host_keys"),
+        pytest.param(
+            {"saml_profile": 7},
+            "is not a SAML profile name",
+            marks=pytest.mark.xfail(
+                strict=True, reason="SAML profiles not yet implemented"
+            ),
+        ),
+        pytest.param(
+            {"saml_profile": ""},
+            "is not a SAML profile name",
+            marks=pytest.mark.xfail(
+                strict=True, reason="SAML profiles not yet implemented"
+            ),
+        ),
+        pytest.param(
+            {"saml_profile": "lfx/../x"},
+            "is not a SAML profile name",
+            marks=pytest.mark.xfail(
+                strict=True, reason="SAML profiles not yet implemented"
+            ),
+        ),
     ],
 )
 def test_manifest_is_refused(
@@ -2650,6 +2671,212 @@ def test_configured_keystore_is_compared(
     assert run_main(import_env(pod, export), monkeypatch)[1] == 0
 
 
+LFX_SAML = (
+    "[saml]\n\tkeystorePath = etc/samlKeystore-lfx.jks\n\tmemberOfAttr = Groups\n"
+)
+
+
+def lfx_export(source: Path, tmp_path: Path) -> Path:
+    """Export a backup taken with SAML profile lfx chosen: site-init
+    copied that profile's keystore into the site, gerrit.config names it
+    and .chart/saml-profile, which the manifest carries, records it."""
+    (source / "etc" / "samlKeystore-lfx.jks").write_bytes(b"lfx identity")
+    (source / ".chart").mkdir(exist_ok=True)
+    (source / ".chart" / "saml-profile").write_text("lfx\n", encoding="utf-8")
+    with open(source / "etc" / "gerrit.config", "a") as config:
+        config.write(LFX_SAML)
+    return export_site(source, tmp_path / "profile-export")
+
+
+def choose_profile(pod: dict[str, Any], name: str | None) -> dict[str, str]:
+    """Render the lfx profile and select *name* in the runtime overrides,
+    as the chart mounts them; return site-import's environment for it."""
+    rendered = Path(pod["env"]["GERRIT_RENDERED_CONFIG"])
+    (rendered / "saml-profile-lfx.config").write_text(LFX_SAML, encoding="utf-8")
+    overrides = pod["tmp"] / "runtime-overrides"
+    overrides.mkdir(exist_ok=True)
+    if name is not None:
+        (overrides / "chart.saml.profile").write_text(f"{name}\n", encoding="utf-8")
+    return {"SITE_IMPORT_RUNTIME_OVERRIDES": str(overrides)}
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@needs_tools
+def test_profile_keystore_is_compared_with_its_secret(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    export = lfx_export(source, tmp_path)
+    extra = choose_profile(pod, "lfx")
+    # Without the profile's keystore mounted, site-init keeps the default
+    _, code = run_main(import_env(pod, export, **extra), monkeypatch)
+    assert code == 1
+    assert (
+        "the next start would use the default SAML profile"
+        in (state(pod["site"])["reason"])
+    )
+    profile = pod["keystore"].with_name("samlKeystore-lfx.jks")
+    profile.write_bytes(b"source keystore")
+    _, code = run_main(import_env(pod, export, **extra), monkeypatch)
+    assert code == 1
+    assert "differs from the SAML profile lfx's Secret" in state(pod["site"])["reason"]
+    profile.write_bytes(b"lfx identity")
+    assert run_main(import_env(pod, export, **extra), monkeypatch)[1] == 0
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@needs_tools
+@pytest.mark.parametrize(
+    ("archived", "chosen", "message"),
+    [
+        # The profile is mounted but chart.saml.profile does not select it
+        (
+            True,
+            None,
+            "holds SAML profile lfx and the next start "
+            "would use the default SAML profile",
+        ),
+        (
+            True,
+            "",
+            "holds SAML profile lfx and the next start "
+            "would use the default SAML profile",
+        ),
+        # Written as lfx and CRLF: site-init's $(cat) strips the newline
+        # and keeps the carriage return, which is not a profile name
+        (
+            True,
+            "lfx\r",
+            "holds SAML profile lfx and the next start "
+            "would use the default SAML profile",
+        ),
+        # A default-profile backup restored where the overrides select lfx
+        (
+            False,
+            "lfx",
+            "holds the default SAML profile and the next "
+            "start would use SAML profile lfx",
+        ),
+    ],
+)
+def test_profile_the_next_start_uses_must_be_the_archives(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    archived: bool,
+    chosen: str | None,
+    message: str,
+) -> None:
+    export = (
+        lfx_export(source, tmp_path)
+        if archived
+        else export_site(source, tmp_path / "default-export")
+    )
+    pod["keystore"].with_name("samlKeystore-lfx.jks").write_bytes(b"lfx identity")
+    extra = choose_profile(pod, chosen)
+    _, code = run_main(import_env(pod, export, **extra), monkeypatch)
+    assert code == 1
+    assert message in state(pod["site"])["reason"]
+    assert sorted(p.name for p in pod["site"].iterdir()) == [".chart"]
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@needs_tools
+def test_restored_profile_starts_with_the_archives_identity(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # After the import, the next start's site-init and render-config
+    # choose the profile the import checked, and its keystore and
+    # passwords, not the default ones
+    export = lfx_export(source, tmp_path)
+    extra = choose_profile(pod, "lfx")
+    pod["keystore"].with_name("samlKeystore-lfx.jks").write_bytes(b"lfx identity")
+    assert run_main(import_env(pod, export, **extra), monkeypatch)[1] == 0
+    base = {
+        k: v for k, v in os.environ.items() if not k.startswith(("GERRIT_", "GIT_"))
+    }
+    env = {
+        **base,
+        **{k: v for k, v in pod["env"].items() if k.startswith("GERRIT_")},
+        "HOME": str(pod["site"]),
+        "GERRIT_RUNTIME_OVERRIDES": extra["SITE_IMPORT_RUNTIME_OVERRIDES"],
+        "GERRIT_SAML_KEYSTORES": str(pod["keystore"].parent),
+    }
+    init = subprocess.run(
+        ["sh", str(SITE_INIT)], env=env, capture_output=True, text=True, check=False
+    )
+    assert init.returncode == 0, init.stderr
+    secrets = {
+        "GERRIT_REGISTER_EMAIL_PRIVATE_KEY": "register-email-key",
+        "GERRIT_SMTP_PASS": "smtp-pass",
+        "GERRIT_SAML_KEYSTORE_PASSWORD": "default-keystore-pass",
+        "GERRIT_SAML_PRIVATE_KEY_PASSWORD": "default-private-pass",
+        "GERRIT_SAML_KEYSTORE_PASSWORD_LFX": "lfx-keystore-pass",
+        "GERRIT_SAML_PRIVATE_KEY_PASSWORD_LFX": "lfx-private-pass",
+    }
+    render = subprocess.run(
+        ["sh", str(SITE_INIT.with_name("render-config.sh"))],
+        env={**env, **secrets},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert render.returncode == 0, render.stderr
+    etc = pod["site"] / "etc"
+
+    def setting(name: str, key: str) -> str:
+        return subprocess.run(
+            ["git", "config", "-f", str(etc / name), key],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.rstrip("\n")
+
+    assert setting("gerrit.config", "saml.keystorePath") == "etc/samlKeystore-lfx.jks"
+    assert setting("gerrit.config", "saml.memberOfAttr") == "Groups"
+    assert (etc / "samlKeystore-lfx.jks").read_bytes() == b"lfx identity"
+    assert setting("secure.config", "saml.keystorePassword") == "lfx-keystore-pass"
+    assert setting("secure.config", "saml.privateKeyPassword") == "lfx-private-pass"
+
+
+@needs_tools
+@pytest.mark.parametrize("chosen", ["../lfx", "lfx/x", "LFX"])
+def test_invalid_profile_override_keeps_the_default(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: str,
+) -> None:
+    # site-init ignores a value that is not a profile name and starts
+    # with the default profile, so a default-profile backup restores
+    export = export_site(source, tmp_path / "default-export")
+    extra = choose_profile(pod, chosen)
+    assert run_main(import_env(pod, export, **extra), monkeypatch)[1] == 0
+
+
+@needs_tools
+def test_profile_like_keystore_without_a_profile_is_the_default_secrets(
+    pod: dict[str, Any],
+    source: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A site that chose no SAML profile, with a keystore path of its
+    # own that only looks like a profile's: the default Secret holds it
+    (source / "etc" / "samlKeystore-prod.jks").write_bytes(b"source keystore")
+    with open(source / "etc" / "gerrit.config", "a") as config:
+        config.write("[saml]\n\tkeystorePath = etc/samlKeystore-prod.jks\n")
+    export = export_site(source, tmp_path / "legacy-export")
+    assert run_main(import_env(pod, export), monkeypatch)[1] == 0
+
+
 @needs_tools
 def test_system_repository_names_must_match_before_the_site_changes(
     pod: dict[str, Any],
@@ -2795,3 +3022,17 @@ def test_unexpected_error_mid_import_records_failed(
     assert "Traceback (most recent call last)" in err
     assert "error: RuntimeError: injected after staging" in err
     assert "Traceback" not in (pod["site"] / ".chart" / "site-state.json").read_text()
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_config_report_names_the_saml_profiles(tmp_path: Path) -> None:
+    load()
+    module = sys.modules["site_import_config"]
+    assert module.saml_profiles_report(tmp_path) == []
+    for name in ("lfx", "fallback"):
+        (tmp_path / f"saml-profile-{name}.config").write_text("", encoding="utf-8")
+    assert module.saml_profiles_report(tmp_path) == [
+        "gerrit.config's [saml] keys are compared with the default SAML "
+        "profile; the render also holds the profiles fallback, lfx, which the "
+        "runtime override chart.saml.profile can switch to"
+    ]

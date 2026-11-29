@@ -914,6 +914,134 @@ def test_backup_discards_an_export_an_import_overlapped(
     assert not (Path(world["env"]["SITE_BACKUP_SCRATCH"]) / "export").exists()
 
 
+def rewrite(path: Path, text: str | None) -> None:
+    """Replace path as site-init does: remove it, then write it anew."""
+    path.unlink(missing_ok=True)
+    if text is not None:
+        path.write_text(text)
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@needs_tools
+@pytest.mark.parametrize(
+    ("name", "text"),
+    # None removes the marker, and rewrites gerrit.config unchanged
+    [
+        (".chart/saml-profile", None),
+        (".chart/saml-profile", "fallback\n"),
+        (".chart/saml-profile", "lfx\n"),
+        ("etc/gerrit.config", "[saml]\n\tkeystorePath = etc/samlKeystore.jks\n"),
+        ("etc/gerrit.config", None),
+        (".chart/config-pending", ""),
+    ],
+)
+def test_backup_discards_an_export_a_start_overlapped(
+    world: dict[str, Any],
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    text: str | None,
+) -> None:
+    """A start during the export rewrites the SAML profile marker and
+    gerrit.config: switching profiles, the export could pair one
+    profile's gerrit.config with the other's manifest saml_profile.
+    """
+    (source / ".chart" / "saml-profile").write_text("lfx\n")
+    config = source / "etc" / "gerrit.config"
+    module = load()
+    export = module.export
+
+    def overlapped(*args: Any) -> Path:
+        out: Path = export(*args)
+        path = source / name
+        rewrite(path, path.read_text() if text is None and path == config else text)
+        return out
+
+    monkeypatch.setattr(module, "export", overlapped)
+    monkeypatch.setattr(module, "clock", lambda: taken("20260106T020000Z"))
+    code = module.main(world["env"])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert "discarding the export" in out.out
+    assert "may have switched the SAML profile" in out.out
+    assert not world["log"].exists()
+    assert not (Path(world["env"]["SITE_BACKUP_SCRATCH"]) / "export").exists()
+
+
+@pytest.mark.xfail(
+    strict=True, reason="#428: a backup fails when the export tool refuses a start"
+)
+def test_backup_discards_an_export_the_tool_refused_for_a_start(
+    world: dict[str, Any],
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The export tool fails an export a start overlapped, before the
+    backup can compare the files itself; that is a retry, not a failure.
+    """
+    (source / ".chart" / "saml-profile").write_text("lfx\n")
+    module = load()
+
+    def refused(settings: Any, *args: Any) -> Path:
+        (settings.scratch / "export").mkdir(parents=True, exist_ok=True)
+        rewrite(source / ".chart" / "saml-profile", "fallback\n")
+        raise module.BackupError("the site export failed with exit status 1")
+
+    monkeypatch.setattr(module, "export", refused)
+    code = module.main(world["env"])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert "discarding the export" in out.out
+    assert not world["log"].exists()
+    assert not (Path(world["env"]["SITE_BACKUP_SCRATCH"]) / "export").exists()
+
+
+def test_backup_still_fails_an_export_no_start_overlapped(
+    world: dict[str, Any],
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (source / ".chart" / "saml-profile").write_text("lfx\n")
+    module = load()
+
+    def failed(*args: Any) -> Path:
+        raise module.BackupError("the site export failed with exit status 1")
+
+    monkeypatch.setattr(module, "export", failed)
+    assert module.main(world["env"]) == 1
+    assert "the site export failed" in capsys.readouterr().err
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_backup_skips_a_start_that_did_not_finish(
+    world: dict[str, Any],
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A start that stopped after installing the default gerrit.config
+    and before clearing the last profile's marker leaves the two from
+    different profiles, and unchanged through an export.
+    """
+    (source / ".chart" / "saml-profile").write_text("lfx\n")
+    (source / ".chart" / "config-pending").write_text("")
+    module = load()
+
+    def refused(*args: Any) -> Path:
+        raise AssertionError("exported a site part way through a start")
+
+    monkeypatch.setattr(module, "export", refused)
+    code = module.main(world["env"])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert "skipping this run" in out.out
+    assert "config-pending" in out.out
+    assert not world["log"].exists()
+
+
 @pytest.mark.parametrize(
     ("name", "valid"),
     [

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -299,3 +300,180 @@ def test_readme_lists_the_allowed_keys() -> None:
     section = readme.split("\n## Runtime overrides\n", 1)[1].split("\n## ", 1)[0]
     listed = re.findall(r"^- `([^`]+)`", section, re.MULTILINE)
     assert listed == match.group(1).split()
+
+
+DEFAULT_SAML = (
+    "[saml]\n\tkeystorePath = etc/samlKeystore.jks\n"
+    "\tmetadataPath = https://idp-a.example.org/metadata\n\tmemberOfAttr = memberOf\n"
+)
+LFX_SAML = (
+    "[saml]\n\tkeystorePath = etc/samlKeystore-lfx.jks\n"
+    "\tmetadataPath = https://idp-b.example.org/metadata\n\tmemberOfAttr = Groups\n"
+)
+
+
+LFX_KEYSTORE = b"lfx keystore"
+
+
+@pytest.fixture
+def saml_site(site: dict[str, str], tmp_path: Path) -> dict[str, str]:
+    """The scratch site with a default SAML profile and the lfx profile,
+    whose own keystore the chart mounts for site-init."""
+    rendered = Path(site["GERRIT_RENDERED_CONFIG"])
+    (rendered / "gerrit.config").write_text(RENDERED + DEFAULT_SAML, encoding="utf-8")
+    (rendered / "saml-profile-lfx.config").write_text(LFX_SAML, encoding="utf-8")
+    keystores = tmp_path / "saml-keystores"
+    keystores.mkdir()
+    (keystores / "samlKeystore-lfx.jks").write_bytes(LFX_KEYSTORE)
+    return {**site, "GERRIT_SAML_KEYSTORES": str(keystores)}
+
+
+def saml_section(env: dict[str, str]) -> list[str]:
+    """Return the [saml] keys and values of the site's etc/gerrit.config."""
+    config = Path(env["GERRIT_SITE"]) / "etc" / "gerrit.config"
+    proc = subprocess.run(
+        ["git", "config", "-f", str(config), "--get-regexp", r"^saml\."],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.splitlines()
+
+
+def profile_marker(env: dict[str, str]) -> Path:
+    """Return the path where site-init records the chosen SAML profile."""
+    return Path(env["GERRIT_SITE"]) / ".chart" / "saml-profile"
+
+
+def profile_keystore(env: dict[str, str]) -> Path:
+    """Return the path where site-init copies the lfx profile's keystore."""
+    return Path(env["GERRIT_SITE"]) / "etc" / "samlKeystore-lfx.jks"
+
+
+def config_pending(env: dict[str, str]) -> Path:
+    """Return the path of site-init's mark of a start in progress."""
+    return Path(env["GERRIT_SITE"]) / ".chart" / "config-pending"
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_start_stopped_before_choosing_the_profile_stays_pending(
+    saml_site: dict[str, str],
+) -> None:
+    # A marker site-init cannot remove stops it after it installed the
+    # default gerrit.config, while the last profile's record remains
+    profile_marker(saml_site).mkdir(parents=True)
+    (profile_marker(saml_site) / "x").write_text("lfx\n", encoding="utf-8")
+    mount_configmap(saml_site, {"chart.saml.profile": "lfx"})
+    proc = run_site_init(saml_site)
+    assert proc.returncode != 0
+    assert config_pending(saml_site).is_file()
+    profile_marker(saml_site).joinpath("x").unlink()
+    profile_marker(saml_site).rmdir()
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    assert not config_pending(saml_site).exists()
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_saml_profile_replaces_the_section(saml_site: dict[str, str]) -> None:
+    mount_configmap(saml_site, {"chart.saml.profile": "lfx\n"})
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    assert saml_section(saml_site) == [
+        "saml.keystorepath etc/samlKeystore-lfx.jks",
+        "saml.metadatapath https://idp-b.example.org/metadata",
+        "saml.memberofattr Groups",
+    ]
+    assert installed(saml_site, "auth.type") == ["HTTP"]
+    assert profile_marker(saml_site).read_text(encoding="utf-8") == "lfx\n"
+    assert not config_pending(saml_site).exists()
+    assert "SAML profile: lfx" in proc.stdout.splitlines()
+    # A regular file on the volume, so a backup carries it
+    keystore = profile_keystore(saml_site)
+    assert not keystore.is_symlink()
+    assert keystore.read_bytes() == LFX_KEYSTORE
+    assert stat.S_IMODE(keystore.stat().st_mode) & 0o077 == 0
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@pytest.mark.parametrize("data", [{}, {"chart.saml.profile": ""}])
+def test_empty_saml_profile_keeps_the_default(
+    saml_site: dict[str, str], data: dict[str, str]
+) -> None:
+    profile_marker(saml_site).write_text("lfx\n", encoding="utf-8")
+    profile_keystore(saml_site).write_bytes(LFX_KEYSTORE)
+    mount_configmap(saml_site, data)
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    config = Path(saml_site["GERRIT_SITE"]) / "etc" / "gerrit.config"
+    assert config.read_text(encoding="utf-8") == RENDERED + DEFAULT_SAML
+    assert not profile_marker(saml_site).exists()
+    assert not profile_keystore(saml_site).exists()
+    assert "SAML profile" not in proc.stdout + proc.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+@pytest.mark.parametrize(
+    ("value", "logged"),
+    [
+        ("okta", "names no SAML profile: okta"),
+        ("lfx-b", "names no SAML profile: lfx-b"),
+        ("LFX", "is not a profile name"),
+        ("../saml-profile-lfx", "is not a profile name"),
+        ("lfx\nnot-for-the-log", "is not a profile name"),
+    ],
+)
+def test_unknown_saml_profile_keeps_the_default(
+    saml_site: dict[str, str], value: str, logged: str
+) -> None:
+    mount_configmap(saml_site, {"chart.saml.profile": value})
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    config = Path(saml_site["GERRIT_SITE"]) / "etc" / "gerrit.config"
+    assert config.read_text(encoding="utf-8") == RENDERED + DEFAULT_SAML
+    assert not profile_marker(saml_site).exists()
+    assert f"Runtime override chart.saml.profile {logged}" in proc.stderr
+    assert "not-for-the-log" not in proc.stdout + proc.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_saml_profile_and_other_overrides_both_apply(
+    saml_site: dict[str, str],
+) -> None:
+    mount_configmap(saml_site, {"chart.saml.profile": "lfx", "auth.loginUrl": LOGIN})
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    assert installed(saml_site, "auth.loginUrl") == [LOGIN]
+    assert installed(saml_site, "saml.memberOfAttr") == ["Groups"]
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_saml_profile_without_its_keystore_keeps_the_default(
+    saml_site: dict[str, str],
+) -> None:
+    keystores = Path(saml_site["GERRIT_SAML_KEYSTORES"])
+    (keystores / "samlKeystore-lfx.jks").unlink()
+    mount_configmap(saml_site, {"chart.saml.profile": "lfx"})
+    proc = run_site_init(saml_site)
+    assert proc.returncode == 0, proc.stderr
+    config = Path(saml_site["GERRIT_SITE"]) / "etc" / "gerrit.config"
+    assert config.read_text(encoding="utf-8") == RENDERED + DEFAULT_SAML
+    assert not profile_marker(saml_site).exists()
+    assert not profile_keystore(saml_site).exists()
+    assert "SAML profile lfx: its keystore is not mounted" in proc.stderr
+
+
+@pytest.mark.xfail(strict=True, reason="SAML profiles not yet implemented")
+def test_saml_profile_sharing_the_keystore_copies_none(
+    saml_site: dict[str, str],
+) -> None:
+    rendered = Path(saml_site["GERRIT_RENDERED_CONFIG"])
+    shared = LFX_SAML.replace("samlKeystore-lfx.jks", "samlKeystore.jks")
+    (rendered / "saml-profile-lfx.config").write_text(shared, encoding="utf-8")
+    profile_keystore(saml_site).write_bytes(b"stale copy")
+    mount_configmap(saml_site, {"chart.saml.profile": "lfx"})
+    proc = run_site_init({**saml_site, "GERRIT_SAML_KEYSTORES": ""})
+    assert proc.returncode == 0, proc.stderr
+    assert installed(saml_site, "saml.keystorePath") == ["etc/samlKeystore.jks"]
+    assert installed(saml_site, "saml.memberOfAttr") == ["Groups"]
+    assert not profile_keystore(saml_site).exists()
