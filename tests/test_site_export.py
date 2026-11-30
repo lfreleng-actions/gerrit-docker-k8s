@@ -376,6 +376,96 @@ def test_final_manifest_contents(site: dict[str, Any]) -> None:
     assert manifest["archives"] == {}
 
 
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [("lfx\n", "lfx"), ("lfx-2", "lfx-2"), ("", None), ("\n", None)],
+)
+def test_manifest_records_the_chosen_saml_profile(
+    site: dict[str, Any], recorded: str, expected: str | None
+) -> None:
+    """site-init's .chart/saml-profile is left out, so the manifest names it."""
+    chart = site["root"] / ".chart"
+    chart.mkdir(exist_ok=True)
+    (chart / "saml-profile").write_text(recorded, encoding="utf-8")
+    manifest = export_ok(site, "final")
+    assert manifest.get("saml_profile") == expected
+    assert not (site["out"] / "site" / ".chart").exists()
+
+
+@pytest.mark.parametrize("link", [".chart", ".chart/saml-profile"])
+def test_manifest_skips_a_linked_saml_profile(
+    site: dict[str, Any], tmp_path: Path, link: str
+) -> None:
+    """A record reached through a link may lie outside the site: leave it out."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "saml-profile").write_text("lfx\n", encoding="utf-8")
+    chart = site["root"] / ".chart"
+    if link == ".chart":
+        chart.symlink_to(outside, target_is_directory=True)
+    else:
+        chart.mkdir(exist_ok=True)
+        (chart / "saml-profile").symlink_to(outside / "saml-profile")
+    assert "saml_profile" not in export_ok(site, "final")
+
+
+# A start of the chart's site-init during the copy, run in the site
+STARTS = {
+    "record removed": "rm -f .chart/saml-profile",
+    "record switched": "rm -f .chart/saml-profile && echo fallback >.chart/saml-profile",
+    "config reinstalled": "cp etc/gerrit.config c.new && mv -f c.new etc/gerrit.config",
+    "start stopped part way": ": >.chart/config-pending",
+}
+
+
+def start_during_copy(site: dict[str, Any], tmp_path: Path, start: str) -> str:
+    """A PATH whose rsync runs start in the site once, then copies."""
+    flag = tmp_path / "started"
+    body = (
+        f"[ -e {flag} ] || {{ : >{flag}; (cd {site['root']} && {start}); }}\n"
+        f'exec {shutil.which("rsync")} "$@"'
+    )
+    return tool_path(tmp_path, fakes={"rsync": body, "zstd": FAKE_ZSTD})
+
+
+@pytest.mark.parametrize("mode", ["seed", "backup"])
+@pytest.mark.parametrize("start", list(STARTS))
+def test_export_fails_when_a_start_overlaps_it(
+    site: dict[str, Any], tmp_path: Path, mode: str, start: str
+) -> None:
+    """A start between copying gerrit.config and the keystore and reading
+    .chart/saml-profile would pair one profile's identity with the
+    other's saml_profile; the toolbox runs the tool without site-backup.
+    """
+    chart = site["root"] / ".chart"
+    chart.mkdir(exist_ok=True)
+    (chart / "saml-profile").write_text("lfx\n", encoding="utf-8")
+    env = {"PATH": start_during_copy(site, tmp_path, STARTS[start])}
+    export_fails(site, "Gerrit started during the export", mode, env=env)
+    assert not [p for p in site["out"].iterdir() if p.is_file()]
+
+
+def test_export_of_a_site_without_chart_ignores_a_config_edit(
+    site: dict[str, Any], tmp_path: Path
+) -> None:
+    """No start rewrites a site the chart never ran: an edit passes."""
+    env = {"PATH": start_during_copy(site, tmp_path, STARTS["config reinstalled"])}
+    assert "saml_profile" not in export_ok(site, "seed", env=env)
+
+
+@pytest.mark.parametrize("mode", ["seed", "final"])
+def test_export_refuses_a_start_that_did_not_finish(
+    site: dict[str, Any], mode: str
+) -> None:
+    """site-init holds .chart/config-pending until it chooses the profile."""
+    chart = site["root"] / ".chart"
+    chart.mkdir(exist_ok=True)
+    (chart / "saml-profile").write_text("lfx\n", encoding="utf-8")
+    (chart / "config-pending").write_text("", encoding="utf-8")
+    export_fails(site, "config-pending", mode)
+    assert not site["out"].exists()
+
+
 def test_final_reads_the_version_of_a_release_war(site: dict[str, Any]) -> None:
     """The release's own tag, without its leading v."""
     _write_war(site["root"] / "bin" / "gerrit.war", "v3.7.2")
@@ -3234,6 +3324,18 @@ def test_every_mode_names_a_missing_module(
     for module in {"gerrit_export_git", "gerrit_export_host"} - set(modules):
         assert f"{module}.py" in errors[0]
     assert "every mode" in errors[0]
+    assert not site["out"].exists()
+
+
+def test_every_mode_names_a_missing_start_module(
+    site: dict[str, Any], tmp_path: Path
+) -> None:
+    (tmp_path / "lone").mkdir()
+    for module in ("gerrit_export_git", "gerrit_export_host"):
+        shutil.copy(SCRIPT.parent / f"{module}.py", tmp_path / "lone")
+    result = run_lone_copy(site, tmp_path, "seed")
+    assert result.returncode != 0
+    assert "gerrit_export_start.py" in result.stderr
     assert not site["out"].exists()
 
 

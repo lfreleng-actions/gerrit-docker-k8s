@@ -26,6 +26,7 @@ from site_import_common import (
     say,
     sha256_of,
 )
+from site_import_config import SAML_PROFILE, saml_profile_keystore
 from site_import_s3 import fetch_s3
 
 ARCHIVES = ("git.tar.zst", "site.tar.zst")
@@ -141,6 +142,13 @@ def load_manifest(path: Path, pin: str) -> tuple[dict[str, Any], str]:
     repos = git_part.get("repositories") if isinstance(git_part, dict) else None
     if not isinstance(repos, dict) or not isinstance(data.get("ssh_host_keys"), dict):
         raise SiteImportError("manifest.json lacks git.repositories or ssh_host_keys")
+    profile = data.get("saml_profile")
+    if profile is not None and not (
+        isinstance(profile, str) and SAML_PROFILE.fullmatch(profile)
+    ):
+        raise SiteImportError(
+            f"manifest.json's saml_profile {profile!r} is not a SAML profile name"
+        )
     return data, digest
 
 
@@ -303,31 +311,39 @@ def imported_keystore(site: Path, source_site: str) -> Path | None:
     return None
 
 
-def check_keystore(imported: Path | None, mounted: Path | None) -> None:
-    """With SAML, the archive's keystore must be the Secret's."""
+def check_keystore(
+    imported: Path | None, mounted: Path | None, profile: str = ""
+) -> None:
+    """With SAML, the archive's keystore must be the Secret's: with profile,
+    that of the SAML profile the next start uses, whose keystore site-init
+    copies into the site."""
     if mounted is None or imported is None or not imported.is_file():
         return
+    secret = f"SAML profile {profile}'s Secret" if profile else "SAML Secret"
     if not mounted.is_file():
-        raise SiteImportError(f"the SAML keystore {mounted} from the Secret is missing")
+        raise SiteImportError(
+            f"the SAML keystore {mounted} from the {secret} is missing"
+        )
     have, want = sha256_of(imported), sha256_of(mounted)
     if have != want:
         raise SiteImportError(
             f"the archive's SAML keystore (sha256 {have}) differs from the "
-            f"SAML Secret's samlKeystore.jks (sha256 {want}); load the source's "
+            f"{secret}'s samlKeystore.jks (sha256 {want}); load the source's "
             "keystore into the Secret"
         )
 
 
-def check_identity(
-    site: Path, rendered: Path, manifest: dict[str, Any], saml: Path | None
-) -> str:
+def check_identity(site: Path, settings: Settings, manifest: dict[str, Any]) -> str:
     """Check the unpacked site keeps its identity under the chart's render.
 
     The server ID, the system repositories' names and, with SAML, the
-    keystore must survive the chart's configuration. Return the
-    archive's server ID.
+    profile and keystore must survive the chart's configuration: the
+    manifest's saml_profile, none for the default, must be the profile
+    site-init chooses at the next start, and the archive's keystore that
+    profile's Secret's. Return the archive's server ID.
     """
     config = site / "etc" / "gerrit.config"
+    rendered = settings.rendered / "gerrit.config"
     archive_id = config_get(config, "gerrit.serverId")
     want_id = config_get(rendered, "gerrit.serverId")
     if want_id and archive_id and want_id != archive_id:
@@ -335,10 +351,13 @@ def check_identity(
             f"gerrit.serverId {want_id} does not match the archive's {archive_id}"
         )
     check_system_repositories(config, rendered)
-    if saml:
+    if saml := settings.saml_keystore:
         exported = manifest.get("site")
         source_site = exported.get("path") if isinstance(exported, dict) else None
-        check_keystore(imported_keystore(site, str(source_site or "")), saml)
+        imported = imported_keystore(site, str(source_site or ""))
+        archived = manifest.get("saml_profile") or ""
+        name, keystore = saml_profile_keystore(settings, saml, archived)
+        check_keystore(imported, keystore, name)
     return archive_id
 
 

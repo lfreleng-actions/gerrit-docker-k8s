@@ -7,7 +7,9 @@
 # removed from the Secret leaves the site too. etc/lfs.secure.config is
 # written the same way when the chart passes the LFS S3 keys, which it
 # does only with plugins.lfs enabled on the s3 backend, and removed
-# otherwise.
+# otherwise. The SAML keystore passwords are the default profile's,
+# or, when site-init switched to a SAML profile with a Secret of its
+# own, that profile's.
 
 set -eu
 
@@ -27,12 +29,38 @@ git config -f "$tmp" auth.registerEmailPrivateKey \
 if [ -n "${GERRIT_SMTP_PASS:-}" ]; then
   git config -f "$tmp" sendemail.smtpPass "$GERRIT_SMTP_PASS"
 fi
-if [ -n "${GERRIT_SAML_KEYSTORE_PASSWORD:-}" ]; then
-  git config -f "$tmp" saml.keystorePassword "$GERRIT_SAML_KEYSTORE_PASSWORD"
+saml_keystore_password=${GERRIT_SAML_KEYSTORE_PASSWORD:-}
+saml_private_key_password=${GERRIT_SAML_PRIVATE_KEY_PASSWORD:-}
+# site-init records the SAML profile it switched to, a name of
+# lower-case letters, digits and hyphens. The chart passes the
+# passwords of a profile with its own Secret as
+# GERRIT_SAML_*_PASSWORD_<NAME>, the name upper-cased with each hyphen
+# an underscore; a profile sharing the default's Secret has none.
+profile=""
+if [ -f "$site/.chart/saml-profile" ]; then
+  profile=$(cat "$site/.chart/saml-profile")
 fi
-if [ -n "${GERRIT_SAML_PRIVATE_KEY_PASSWORD:-}" ]; then
-  git config -f "$tmp" saml.privateKeyPassword \
-    "$GERRIT_SAML_PRIVATE_KEY_PASSWORD"
+case $profile in
+  "" | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) ;;
+  *)
+    suffix=$(printf '%s' "$profile" | tr abcdefghijklmnopqrstuvwxyz- ABCDEFGHIJKLMNOPQRSTUVWXYZ_)
+    # The x after printenv's newline stops the command substitution
+    # stripping the value's own trailing newlines; ${v%?x} drops both
+    if password=$(printenv "GERRIT_SAML_KEYSTORE_PASSWORD_$suffix" && printf x); then
+      saml_keystore_password=${password%?x}
+      saml_private_key_password=""
+      if password=$(printenv "GERRIT_SAML_PRIVATE_KEY_PASSWORD_$suffix" && printf x); then
+        saml_private_key_password=${password%?x}
+      fi
+      echo "SAML keystore passwords: profile $profile"
+    fi
+    ;;
+esac
+if [ -n "$saml_keystore_password" ]; then
+  git config -f "$tmp" saml.keystorePassword "$saml_keystore_password"
+fi
+if [ -n "$saml_private_key_password" ]; then
+  git config -f "$tmp" saml.privateKeyPassword "$saml_private_key_password"
 fi
 if [ -n "${GERRIT_ITS_JIRA_USERNAME:-}" ]; then
   git config -f "$tmp" its-jira.username "$GERRIT_ITS_JIRA_USERNAME"

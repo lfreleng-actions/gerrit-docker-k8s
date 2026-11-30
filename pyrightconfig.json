@@ -23,6 +23,10 @@
       "pythonVersion": "3.8"
     },
     {
+      "root": "scripts/gerrit_export_start.py",
+      "pythonVersion": "3.8"
+    },
+    {
       "root": "tests/test_site_export.py",
       "pythonVersion": "3.8"
     }

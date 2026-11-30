@@ -17,13 +17,15 @@ import string
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from site_import_common import SiteImportError, run_bytes
+from site_import_common import Settings, SiteImportError, config_get, run_bytes
 
 GIT_CONFIG = ["git", "-c", "safe.directory=*", "config"]
 # The keys of the sections that decide who signs in, and as whom:
 # unqualified [auth] and [saml], as git names them, lower case. Each
 # such key only the render sets keeps a line of its own
 SIGN_IN_KEYS = re.compile(r"(auth|saml)\.[^.]+")
+# A SAML profile name, as the chart and site-init accept it
+SAML_PROFILE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")
 # Keys the chart sets from the container's layout, which differ on
 # every import, as git names them; a name ending in '.' stands for its
 # whole section
@@ -326,3 +328,69 @@ def config_report(imported: Path, rendered: Path) -> list[str]:
             f"the archive, from the chart's values and defaults: {', '.join(added)}"
         )
     return lines
+
+
+def saml_profiles_report(rendered: Path) -> list[str]:
+    """Say which SAML profile config_report compared, when there are others.
+
+    The render's gerrit.config carries the default profile's [saml]
+    section, and each other profile is a saml-profile-<name>.config
+    next to it, which the runtime override chart.saml.profile puts in
+    its place at a later start.
+    """
+    names = sorted(
+        p.name.removeprefix("saml-profile-").removesuffix(".config")
+        for p in rendered.glob("saml-profile-*.config")
+    )
+    if not names:
+        return []
+    return [
+        "gerrit.config's [saml] keys are compared with the default SAML "
+        f"profile; the render also holds the profiles {', '.join(names)}, "
+        "which the runtime override chart.saml.profile can switch to"
+    ]
+
+
+def saml_profile_keystore(
+    settings: Settings, keystore: Path, archived: str
+) -> tuple[str, Path]:
+    """The SAML profile site-init chooses at the next start, and its keystore.
+
+    As site-init chooses it: the runtime override chart.saml.profile
+    names a profile the render holds as saml-profile-<name>.config, and
+    a profile whose keystorePath is its own etc/samlKeystore-<name>.jks
+    also needs that keystore mounted beside keystore, the default
+    Secret's. Any other value, an empty or absent key included, leaves
+    the default profile, named "". The profile must be archived, the one
+    the export recorded, or the restored site would sign in as another
+    service provider than the one the identity provider trusts.
+    """
+    overrides, rendered = settings.runtime_overrides, settings.rendered
+    key = overrides / "chart.saml.profile" if overrides else None
+    # Bytes, as site-init's $(cat) reads them: read_text would turn a
+    # carriage return into a newline and strip it
+    name = (
+        key.read_bytes().decode("latin-1").rstrip("\n") if key and key.is_file() else ""
+    )
+    if not SAML_PROFILE.fullmatch(name):
+        name = ""
+    section = rendered / f"saml-profile-{name}.config"
+    own = keystore.with_name(f"samlKeystore-{name}.jks")
+    if not name or not section.is_file():
+        name, own = "", keystore
+    elif config_get(section, "saml.keystorePath") != f"etc/{own.name}":
+        own = keystore
+    elif not own.is_file():
+        name, own = "", keystore
+    if archived != name:
+        shown = [
+            f"SAML profile {n}" if n else "the default SAML profile"
+            for n in (archived, name)
+        ]
+        raise SiteImportError(
+            f"the archive holds {shown[0]} and the next start "
+            f"would use {shown[1]}; set the runtime override chart.saml.profile "
+            "to the archive's profile, empty for the default, with that profile "
+            "and its Secret in values"
+        )
+    return name, own

@@ -486,3 +486,291 @@ def test_empty_passwords_are_left_out(site: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     secure = (site / "etc" / "secure.config").read_text(encoding="utf-8")
     assert "[saml]" not in secure
+
+
+PROFILES: dict[str, dict[str, Any]] = {
+    # Its own Secret, a metadata URL on another port, and a key removed
+    "lfx": {
+        "metadataUrl": "https://idp-b.example.org:8443/metadata",
+        "serviceProviderEntityId": "SAML2Client",
+        "memberOfAttr": "Groups",
+        "userNameAttr": None,
+        "existingSecret": "lfx-saml",
+    },
+    # The default profile's Secret, with the metadata from it
+    "fallback": {"metadataFromSecret": True, "displayNameAttr": "cn"},
+}
+
+
+def profile_values(**profiles: dict[str, Any]) -> dict[str, Any]:
+    """Return SAML values from a metadata URL with the given profiles."""
+    values = saml_values("url", memberOfAttr="memberOf")
+    values["auth"]["saml"]["profiles"] = profiles or PROFILES
+    return values
+
+
+def test_profiles_leave_the_default_profile_unchanged(tmp_path: Path) -> None:
+    without = render(tmp_path, saml_values("url", memberOfAttr="memberOf"))
+    docs = render(tmp_path, profile_values())
+    assert gerrit_config(docs) == gerrit_config(without)
+
+
+@pytest.mark.parametrize("name", sorted(PROFILES))
+def test_profile_section_matches_golden(tmp_path: Path, name: str) -> None:
+    config = find(render(tmp_path, profile_values()), "ConfigMap", "gerrit-config")
+    assert config is not None
+    profiles = sorted(k for k in config["data"] if k.startswith("saml-profile-"))
+    assert profiles == [f"saml-profile-{n}.config" for n in sorted(PROFILES)]
+    text: str = config["data"][f"saml-profile-{name}.config"]
+    golden = GOLDEN / f"saml-profile-{name}.config"
+    if os.environ.get("UPDATE_GOLDEN"):
+        golden.write_text(GOLDEN_HEADER + text, encoding="utf-8")
+    assert text == read_golden(golden)
+
+
+@pytest.mark.parametrize(
+    ("default", "profile", "expected"),
+    [
+        (None, {"serviceProviderEntityId": None}, None),
+        ("urn:example:a", {"serviceProviderEntityId": None}, None),
+        ("urn:example:a", {}, "urn:example:a"),
+        (None, {}, "https://gerrit.example.org/r/"),
+    ],
+)
+def test_profile_null_entity_id_is_left_out(
+    tmp_path: Path, default: str | None, profile: dict[str, Any], expected: str | None
+) -> None:
+    values = profile_values(lfx={"memberOfAttr": "Groups", **profile})
+    if default:
+        values["auth"]["saml"]["serviceProviderEntityId"] = default
+    config = find(render(tmp_path, values), "ConfigMap", "gerrit-config")
+    assert config is not None
+    path = tmp_path / "saml-profile-lfx.config"
+    path.write_text(config["data"]["saml-profile-lfx.config"], encoding="utf-8")
+    read = subprocess.run(
+        ["git", "config", "-f", str(path), "saml.serviceProviderEntityId"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert read.stdout == ("" if expected is None else f"{expected}\n")
+
+
+def test_profile_secrets_are_mounted_and_passed(tmp_path: Path) -> None:
+    docs = render(tmp_path, profile_values())
+    gerrit = container(docs, "gerrit")
+    mounts = [m for m in gerrit["volumeMounts"] if m["name"].startswith("saml")]
+    assert mounts == [
+        {
+            "name": "saml",
+            "mountPath": "/var/gerrit/etc/samlKeystore.jks",
+            "subPath": "samlKeystore.jks",
+            "readOnly": True,
+        },
+        {
+            "name": "saml",
+            "mountPath": "/var/gerrit/etc/saml-idp-metadata-fallback.xml",
+            "subPath": "idp-metadata.xml",
+            "readOnly": True,
+        },
+    ]
+    # site-init copies the chosen profile's keystore into the site, so a
+    # backup carries it, and site-import compares an archive's with it
+    for name, path in (
+        ("site-init", "/saml-keystores"),
+        ("site-import", "/saml"),
+    ):
+        mounts = [
+            m for m in container(docs, name)["volumeMounts"] if m["name"] == "saml-lfx"
+        ]
+        assert mounts == [
+            {
+                "name": "saml-lfx",
+                "mountPath": f"{path}/samlKeystore-lfx.jks",
+                "subPath": "samlKeystore.jks",
+                "readOnly": True,
+            }
+        ]
+    site_init = container(docs, "site-init")["env"]
+    assert {"name": "GERRIT_SAML_KEYSTORES", "value": "/saml-keystores"} in site_init
+    volumes = [v for v in pod_spec(docs)["volumes"] if v["name"].startswith("saml")]
+    assert volumes == [
+        {"name": "saml", "secret": {"secretName": "gerrit-saml", "defaultMode": 0o400}},
+        {
+            "name": "saml-lfx",
+            "secret": {"secretName": "lfx-saml", "defaultMode": 0o400},
+        },
+    ]
+    refs = {
+        e["name"]: e["valueFrom"]["secretKeyRef"]
+        for e in container(docs, "render-config")["env"]
+        if e["name"].startswith("GERRIT_SAML_")
+    }
+    assert refs == {
+        "GERRIT_SAML_KEYSTORE_PASSWORD": {
+            "name": "gerrit-saml",
+            "key": "keystore-password",
+        },
+        "GERRIT_SAML_PRIVATE_KEY_PASSWORD": {
+            "name": "gerrit-saml",
+            "key": "private-key-password",
+        },
+        "GERRIT_SAML_KEYSTORE_PASSWORD_LFX": {
+            "name": "lfx-saml",
+            "key": "keystore-password",
+        },
+        "GERRIT_SAML_PRIVATE_KEY_PASSWORD_LFX": {
+            "name": "lfx-saml",
+            "key": "private-key-password",
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("profiles", "overrides", "mounted"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_site_import_reads_the_profile_site_init_chooses(
+    tmp_path: Path, profiles: bool, overrides: bool, mounted: bool
+) -> None:
+    # site-import refuses an archive exported with another profile than
+    # the one chart.saml.profile selects for the next start
+    values = profile_values() if profiles else saml_values("url")
+    values["runtimeOverrides"] = {"enabled": overrides}
+    importer = container(render(tmp_path, values), "site-import")
+    env = {"name": "SITE_IMPORT_RUNTIME_OVERRIDES", "value": "/runtime-overrides"}
+    mount = {
+        "name": "runtime-overrides",
+        "mountPath": "/runtime-overrides",
+        "readOnly": True,
+    }
+    assert (env in importer["env"]) is mounted
+    assert (mount in importer["volumeMounts"]) is mounted
+
+
+@pytest.mark.parametrize("secret", ["1234", "true", "null"])
+def test_profile_secret_name_stays_a_string(tmp_path: Path, secret: str) -> None:
+    docs = render(tmp_path, profile_values(lfx={"existingSecret": secret}))
+    volumes = [
+        v["secret"]["secretName"]
+        for v in pod_spec(docs)["volumes"]
+        if v["name"] == "saml-lfx"
+    ]
+    refs = [
+        e["valueFrom"]["secretKeyRef"]["name"]
+        for e in container(docs, "render-config")["env"]
+        if e["name"].endswith("_PASSWORD_LFX")
+    ]
+    assert volumes == [secret]
+    assert refs == [secret, secret]
+
+
+def test_egress_reaches_every_profile_metadata_url(tmp_path: Path) -> None:
+    values = profile_values(
+        **PROFILES, other={"metadataUrl": "http://idp-c.example.org/metadata"}
+    )
+    assert egress_ports(render(tmp_path, values)) == {53, 443, 80, 8443}
+
+
+@pytest.mark.parametrize(
+    ("profiles", "message"),
+    [
+        (
+            {
+                "lfx": {
+                    "metadataUrl": "https://idp.example.org/m",
+                    "metadataFromSecret": True,
+                }
+            },
+            "auth.saml.profiles.lfx: set metadataUrl or metadataFromSecret, not both",
+        ),
+        (
+            {"lfx": {"metadataUrl": "idp.example.org/m"}},
+            "auth.saml.profiles.lfx.metadataUrl must be an http",
+        ),
+        ({"LFX": {}}, 'the name "LFX" must be lower-case'),
+        ({"lfx_b": {}}, 'the name "lfx_b" must be lower-case'),
+        ({"-lfx": {}}, 'the name "-lfx" must be lower-case'),
+        ({"default": {}}, '"default" names the keys of auth.saml itself'),
+        ({"lfx": {"enabled": False}}, "auth.saml.profiles.lfx cannot set enabled"),
+        ({"lfx": "https://idp.example.org/m"}, "auth.saml.profiles.lfx must be a map"),
+        ({"lfx": False}, "auth.saml.profiles.lfx must be a map"),
+        ({"lfx": 0}, "auth.saml.profiles.lfx must be a map"),
+        ({"lfx": ""}, "auth.saml.profiles.lfx must be a map"),
+        ({"lfx": []}, "auth.saml.profiles.lfx must be a map"),
+    ],
+)
+def test_invalid_profile_fails(
+    tmp_path: Path, profiles: dict[str, Any], message: str
+) -> None:
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(profile_values(**profiles)), encoding="utf-8")
+    proc = run_helm("-f", str(path))
+    assert proc.returncode != 0
+    assert message in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("profile", "env", "expected"),
+    [
+        # A profile with its own Secret writes that Secret's passwords
+        (
+            "lfx",
+            {
+                "GERRIT_SAML_KEYSTORE_PASSWORD_LFX": "lfx-keystore-pass",
+                "GERRIT_SAML_PRIVATE_KEY_PASSWORD_LFX": "lfx-private-pass",
+            },
+            ["lfx-keystore-pass", "lfx-private-pass"],
+        ),
+        # One sharing the default profile's Secret keeps its passwords
+        ("fallback", {}, ["default-keystore-pass", "default-private-pass"]),
+        (None, {}, ["default-keystore-pass", "default-private-pass"]),
+    ],
+)
+def test_profile_passwords_land_in_secure_config(
+    site: Path, profile: str | None, env: dict[str, str], expected: list[str]
+) -> None:
+    if profile:
+        (site / ".chart").mkdir()
+        (site / ".chart" / "saml-profile").write_text(f"{profile}\n", encoding="utf-8")
+    proc = run_script(
+        site,
+        {
+            **SECRET_ENV,
+            "GERRIT_SAML_KEYSTORE_PASSWORD": "default-keystore-pass",
+            "GERRIT_SAML_PRIVATE_KEY_PASSWORD": "default-private-pass",
+            **env,
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+    secure = site / "etc" / "secure.config"
+    read = subprocess.run(
+        ["git", "config", "-f", str(secure), "--get-regexp", r"^saml\."],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert [line.split(" ", 1)[1] for line in read.stdout.splitlines()] == expected
+    assert not any(value in proc.stdout + proc.stderr for value in expected)
+
+
+def test_profile_passwords_keep_trailing_newlines(site: Path) -> None:
+    (site / ".chart").mkdir()
+    (site / ".chart" / "saml-profile").write_text("lfx\n", encoding="utf-8")
+    env = {
+        "GERRIT_SAML_KEYSTORE_PASSWORD_LFX": "lfx-keystore-pass\n\n",
+        "GERRIT_SAML_PRIVATE_KEY_PASSWORD_LFX": "lfx-private-pass\n",
+    }
+    proc = run_script(site, {**SECRET_ENV, **env})
+    assert proc.returncode == 0, proc.stderr
+    secure = site / "etc" / "secure.config"
+    read = subprocess.run(
+        ["git", "config", "-f", str(secure), "--null", "--get-regexp", r"^saml\."],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert read.stdout.split("\0")[:-1] == [
+        "saml.keystorepassword\nlfx-keystore-pass\n\n",
+        "saml.privatekeypassword\nlfx-private-pass\n",
+    ]

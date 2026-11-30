@@ -13,9 +13,10 @@
 # replication.config, its/actions-its-jira.config, healthcheck.config,
 # events-log.config and lfs.config with the files the chart rendered,
 # applies the allowed keys of the operator's runtime overrides
-# ConfigMap, when mounted, to etc/gerrit.config, and installs the
-# hooks and gerrit-to-platform configuration. A site without
-# .chart/initialised also gets "gerrit init" on the rendered
+# ConfigMap, when mounted, to etc/gerrit.config, puts the SAML profile
+# chart.saml.profile names in place of its [saml] section, with its own
+# keystore copied into etc/ when it has one, and installs the hooks and gerrit-to-platform configuration. A site
+# without .chart/initialised also gets "gerrit init" on the rendered
 # configuration, then that marker and .chart/backup-lock, the backup
 # CronJob's sign that the site is ready. With GERRIT_SITE_PREPARE_ONLY
 # set it skips the release check and stops after the binaries, jars
@@ -161,7 +162,7 @@ install_config() {
 # httpd.filterClass and gerrit.serverId stay as the render sets them.
 # A chart.* key is a setting of one of the chart's own steps, which
 # reads it from the ConfigMap; it never reaches gerrit.config.
-override_keys="auth.loginUrl auth.logoutUrl auth.loginText auth.httpPasswordFallbackEnabled chart.siteUpgrade.mode"
+override_keys="auth.loginUrl auth.logoutUrl auth.loginText auth.httpPasswordFallbackEnabled chart.siteUpgrade.mode chart.saml.profile"
 
 # Each file in GERRIT_RUNTIME_OVERRIDES, the mounted ConfigMap, names
 # a <section>.<key> or <section>.<subsection>.<key> of gerrit.config:
@@ -212,6 +213,90 @@ apply_overrides() {
   done
 }
 
+# chart.saml.profile in the runtime overrides names one of the SAML
+# profiles the chart rendered as saml-profile-<name>.config: its
+# section replaces the whole [saml] section of etc/gerrit.config, and
+# .chart/saml-profile records the name, from which render-config writes
+# that profile's keystore passwords to secure.config. Empty or absent
+# leaves the default profile the render installed. A name the render
+# holds no profile for is logged and also leaves the default profile,
+# so a typing mistake never leaves the site without sign-in; the name
+# is logged only when it is a valid profile name.
+#
+# A profile with its own keystore Secret names etc/samlKeystore-<name>.jks,
+# which the chart owns: site-init copies the keystore there from
+# GERRIT_SAML_KEYSTORES, where the chart mounts each such profile's as
+# samlKeystore-<name>.jks, so the site volume holds it as a regular
+# file and a backup carries the keystore Gerrit uses. Each start first
+# removes every profile's copy, and the one the last start recorded,
+# so only the chosen profile's stays.
+saml_profile_marker="$site/.chart/saml-profile"
+# .chart/config-pending marks a start part way through installing the
+# configuration and choosing the SAML profile, while gerrit.config and
+# .chart/saml-profile may come from different profiles: site-backup
+# skips a site holding it. A start that stops part way leaves it, so
+# backups wait for the next start that gets through.
+config_pending="$site/.chart/config-pending"
+remove_saml_keystores() {
+  for section in "$rendered"/saml-profile-*.config; do
+    if [ -f "$section" ]; then
+      old=${section##*/saml-profile-}
+      rm -f "$site/etc/samlKeystore-${old%.config}.jks"
+    fi
+  done
+  if [ -f "$saml_profile_marker" ]; then
+    old=$(cat "$saml_profile_marker")
+    case $old in
+      "" | *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | -* | *-) ;;
+      *) rm -f "$site/etc/samlKeystore-$old.jks" ;;
+    esac
+  fi
+}
+apply_saml_profile() {
+  name=""
+  dir=${GERRIT_RUNTIME_OVERRIDES:-}
+  if [ -n "$dir" ] && [ -f "$dir/chart.saml.profile" ]; then
+    name=$(cat "$dir/chart.saml.profile")
+  fi
+  remove_saml_keystores
+  rm -f "$saml_profile_marker"
+  if [ -z "$name" ]; then
+    return 0
+  fi
+  case $name in
+    *[!abcdefghijklmnopqrstuvwxyz0123456789-]* | -* | *-)
+      echo "Runtime override chart.saml.profile is not a profile name; keeping the default SAML profile" >&2
+      return 0
+      ;;
+  esac
+  profile="$rendered/saml-profile-$name.config"
+  if [ ! -f "$profile" ]; then
+    echo "Runtime override chart.saml.profile names no SAML profile: $name; keeping the default SAML profile" >&2
+    return 0
+  fi
+  own="etc/samlKeystore-$name.jks"
+  if [ "$(git config -f "$profile" --get saml.keystorePath || true)" = "$own" ]; then
+    keystore="${GERRIT_SAML_KEYSTORES:-}/samlKeystore-$name.jks"
+    if [ -z "${GERRIT_SAML_KEYSTORES:-}" ] || [ ! -f "$keystore" ]; then
+      echo "SAML profile $name: its keystore is not mounted; keeping the default SAML profile" >&2
+      return 0
+    fi
+    rm -f "$site/$own.new"
+    (umask 077 && cp "$keystore" "$site/$own.new")
+    mv -f "$site/$own.new" "$site/$own"
+  fi
+  rm -f "$config.lock"
+  # Exit status 128: the render has no [saml] section to remove
+  git config -f "$config" --remove-section saml || [ "$?" -eq 128 ]
+  if [ -n "$(tail -c 1 "$config")" ]; then
+    echo >>"$config"
+  fi
+  cat "$profile" >>"$config"
+  mkdir -p "$site/.chart"
+  printf '%s\n' "$name" >"$saml_profile_marker"
+  echo "SAML profile: $name"
+}
+
 # .chart/initialised records that "gerrit init" succeeded on this
 # site: site-init writes it after its own init, site-import after an
 # import's init and reindex.
@@ -240,8 +325,11 @@ fi
 
 if [ -z "$upgraded" ]; then
   install_binaries
+  (umask 077 && mkdir -p "$site/.chart" && : >"$config_pending")
   install_config
   apply_overrides
+  apply_saml_profile
+  rm -f "$config_pending"
 fi
 
 # site-import runs this far on an imported site before its own
@@ -270,8 +358,11 @@ if [ ! -f "$initialised" ]; then
   echo "Initialising the Gerrit site in $site"
   gerrit_war init --batch --no-auto-start -d "$site"
   have_id=$(site_id)
+  (umask 077 && mkdir -p "$site/.chart" && : >"$config_pending")
   install_config
   apply_overrides
+  apply_saml_profile
+  rm -f "$config_pending"
   version=$(gerrit_war version | sed -n 's/^gerrit version //p')
   (
     umask 077

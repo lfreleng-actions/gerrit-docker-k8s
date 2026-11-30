@@ -27,7 +27,19 @@ Each run:
    ``--exclude=<path>`` arguments the script takes, the chart's
    ``backup.exclude``, passed on; it then reads the state file again
    and discards the export, exiting 0, if it changed, as an import
-   started meanwhile;
+   started meanwhile. It discards it the same way when
+   ``<site>/.chart/saml-profile`` or ``<site>/etc/gerrit.config``
+   changed meanwhile, as a start, which site-init runs without the
+   lock, rewrote them: a start that switches the SAML profile would
+   otherwise publish a ``gerrit.config`` and a manifest
+   ``saml_profile`` from different profiles. It skips the run, exiting
+   0, when ``<site>/.chart/config-pending`` exists as it starts, and
+   discards the export when that file appeared meanwhile: site-init
+   holds it from installing ``gerrit.config`` until it has chosen the
+   SAML profile, so a start that stopped between the two leaves it.
+   The export tool also fails an export a start overlapped, a direct
+   one from the toolbox included, and the run discards that failure
+   the same way, exiting 0;
 3. uploads ``site.tar.zst``, ``git.tar.zst`` and then
    ``manifest.json`` with ``rclone copyto`` to
    ``<url>/<UTC timestamp>-<run id>/``, the timestamp as
@@ -95,6 +107,16 @@ MANIFEST = "manifest.json"
 PUBLISHED = "published"
 STATE_FILE = Path(".chart") / "site-state.json"
 UPGRADE_PENDING = Path(".chart") / "upgrade-pending"
+# site-init holds this from installing gerrit.config until it has
+# chosen the SAML profile
+CONFIG_PENDING = Path(".chart") / "config-pending"
+# What site-init rewrites at a start, outside the lock, when it chooses
+# the SAML profile; the export records the first two
+STARTUP_FILES = (
+    Path(".chart") / "saml-profile",
+    Path("etc") / "gerrit.config",
+    CONFIG_PENDING,
+)
 UPLOADS = ("site.tar.zst", "git.tar.zst", MANIFEST)
 RCLONE_FLAGS = ["--stats", "0", "--retries", "5", "--retries-sleep", "3s"]
 RCLONE_FLAGS += ["--low-level-retries", "10"]
@@ -278,6 +300,18 @@ def site_state(site: Path) -> bytes | None:
         return None
 
 
+def startup_files(site: Path) -> list[tuple[bytes, int, int] | None]:
+    """Each of STARTUP_FILES' content, inode and change time, or None."""
+    found: list[tuple[bytes, int, int] | None] = []
+    for name in STARTUP_FILES:
+        try:
+            stat = (site / name).lstat()
+            found.append(((site / name).read_bytes(), stat.st_ino, stat.st_ctime_ns))
+        except FileNotFoundError:
+            found.append(None)
+    return found
+
+
 def complete(state: bytes | None) -> str | None:
     """None when state records a complete site; otherwise why not."""
     if state is None:
@@ -317,13 +351,36 @@ def main(env: Mapping[str, str], argv: Sequence[str] = ()) -> int:
                 "that did not finish; the next run retries"
             )
             return 0
+        started = startup_files(settings.site)
+        if started[STARTUP_FILES.index(CONFIG_PENDING)] is not None:
+            say(
+                f"skipping this run: {settings.site / CONFIG_PENDING} records a "
+                "start that has not finished choosing the SAML profile; the "
+                "next run retries"
+            )
+            return 0
         stamp = f"{clock().strftime(STAMP_FORMAT)}-{run_id()}"
         say(f"backing up {settings.site} to {settings.url(stamp)}")
-        out = export(settings, env, argv)
+        try:
+            out = export(settings, env, argv)
+        except BackupError:
+            # The export tool refuses a manifest when a start overlapped it
+            if startup_files(settings.site) == started:
+                raise
+            out = settings.scratch / "export"
         if site_state(settings.site) != before:
             say(
                 f"discarding the export: {state_path} changed while it ran, "
                 "as an import started; the next run retries"
+            )
+            shutil.rmtree(out, ignore_errors=True)
+            return 0
+        if startup_files(settings.site) != started:
+            names = " or ".join(str(settings.site / n) for n in STARTUP_FILES)
+            say(
+                f"discarding the export: {names} changed while it ran, as "
+                "Gerrit started and may have switched the SAML profile; the "
+                "next run retries"
             )
             shutil.rmtree(out, ignore_errors=True)
             return 0

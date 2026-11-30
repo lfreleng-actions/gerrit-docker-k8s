@@ -5,7 +5,8 @@
 
 site-init replaces the imported configuration at its first start, so
 the migration report reads it first: each gerrit.config key the
-chart's render sets differently, gerrit.config keys the image's
+chart's render sets differently, against the default SAML profile
+when the render holds others, gerrit.config keys the image's
 release removed, and the H2 file an imported etc/events-log.config
 kept its store in, with the plugins.events-log.storeFile that keeps
 its history. It also names the paths an export's ``--exclude`` left
@@ -23,7 +24,7 @@ from typing import Any
 
 from site_import_archive import removed_keys_report
 from site_import_common import SiteImportError, config_get, config_names
-from site_import_config import config_report
+from site_import_config import config_report, saml_profiles_report
 
 # What plugins.events-log.storeFile accepts
 STORE_FILE = re.compile(r"[A-Za-z0-9._-]+")
@@ -67,6 +68,7 @@ def imported_config_report(
     config = site / "etc" / "gerrit.config"
     return [
         *(config_report(config, rendered / "gerrit.config") if rendered else []),
+        *(saml_profiles_report(rendered) if rendered else []),
         *removed_keys_report(config_names(config)),
         *events_log_report(site, *roots),
         *excluded_report(manifest),

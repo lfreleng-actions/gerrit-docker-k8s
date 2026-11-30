@@ -326,6 +326,43 @@ import keeps them and the SSO must keep sending the same group names.
 Gerrit is unaffected by changes to the identity provider's source of
 group membership, as long as the group names it sends stay the same.
 
+**SAML profiles.** `auth.saml.profiles` names alternative `[saml]`
+settings, each merged over the default (#428). The render checks every
+profile as it checks the default and writes each one's section as
+`saml-profile-<name>.config` beside `gerrit.config`, with its keystore
+Secret mounted and its metadata URL's port open in the NetworkPolicy.
+`site-init` copies the chosen profile's own keystore into the site as
+`etc/samlKeystore-<name>.jks`, a regular file rather than a mount, so
+a backup carries the keystore the section names and a restore can
+compare it with that profile's Secret. The export leaves `.chart/`
+out, so its manifest's `saml_profile` names the profile; without it,
+`site-import` compares any keystore with the default Secret's. As
+`site-import` runs `site-init` without the runtime overrides, it reads
+them itself, through their mount when profiles exist, and refuses an
+export whose `saml_profile` is not the profile the next start would
+choose: a restore that passed against one keystore would otherwise
+start with another. A start rewrites `.chart/saml-profile` and
+`etc/gerrit.config` without the backup lock, which would hold Gerrit's
+start for a whole backup, so an export during which either changed is
+discarded. `site-init` holds `.chart/config-pending` from installing
+`gerrit.config` until it has chosen the profile, and an export refuses
+a site holding it, as a start that stopped between the two leaves the
+files from different profiles and unchanged. The export tool enforces
+both, in its `gerrit_export_start.py`, so a direct export from the
+toolbox, which bypasses the backup, cannot write such a manifest: it
+reads the three files before the copy and again for the manifest's
+`saml_profile`, and fails, leaving no manifest, when any changed. The
+backup skips a site holding the file before it exports, and discards
+the tool's failure as it does an export an import overlapped. The
+switch itself is the runtime override `chart.saml.profile`, which
+`site-init` applies at the next start; it records the choice in
+`.chart/saml-profile` for `render-config`, which writes that profile's
+keystore passwords. Rendering and checking ahead means a mistake fails
+at sync, weeks before the change of identity provider, rather than on
+the day; a runtime key means the day itself, and a rollback, are a
+restart rather than a commit and sync. A name with no profile is
+logged and ignored, so the key cannot break sign-in.
+
 ### 1.5 HTTP: ClusterIP Service behind an Ingress
 
 HTTP reaches Gerrit through an Ingress and the `ClusterIP` Service
@@ -613,7 +650,9 @@ administrator migrates them to tokens.
   `complete` and no `.chart/upgrade-pending` marks a failed in-place
   upgrade, both read under the lock, and discards
   an export during which that file changed, so a backup never overlaps
-  an import. It runs the export tool's `backup` mode on the site volume,
+  an import, or during which a start rewrote `.chart/saml-profile` or
+  `etc/gerrit.config`, or `.chart/config-pending` appeared, and skips
+  a site holding that file, so it never pairs two SAML profiles. It runs the export tool's `backup` mode on the site volume,
   mounted read-only, reading the git store `gerrit.basePath` names on
   that volume (an absolute one must lie under `/var/gerrit`), uploads the archives and then `manifest.json` with
   rclone to `s3://<bucket>/<prefix>/<UTC timestamp>-<run id>/`, checks
@@ -989,6 +1028,7 @@ the `final` one and is never an import source.
 | `ssh_host_keys` | object | Each regular file in the site's `etc/` named `ssh_host_*` and not ending `.pub`, mapped to its `SHA256:` fingerprint from `ssh-keygen -l -E sha256`. |
 | `excluded` | array of strings | The site paths left out of `<out>/site`, in the order section 3.1 lists them, then the credential paths `.ssh`, `.config/gerrit_to_platform` and `etc/lfs.secure.config`, then each `--exclude` path as given; `cache` is absent with `--include-cache`. `site-import` reports the paths after the built-in ones. |
 | `dropped_links` | array of strings | Only with `--drop-foreign-links` and a link to drop: the links, relative to the site and sorted, that the export left out because `site-import` refuses them (section 3.1). |
+| `saml_profile` | string | Only when the site's `.chart/saml-profile` names one, and neither it nor `.chart` is a link: the SAML profile `site-init` chose (#428), read with `etc/gerrit.config` and `.chart/config-pending` before the copy and again here: the export fails, writing no manifest, when a start changed any of them meanwhile. `site-import` refuses it unless the runtime override `chart.saml.profile` selects that profile for the next start, and an export without it unless that start keeps the default profile; it then compares the keystore with that profile's Secret rather than the default one, and refuses a value that is not a profile name. |
 | `archives` | object | Each archive file name mapped to the hex SHA-256 of its contents; `{}` without `--pack`. |
 
 `git.repositories` maps the path of each directory ending `.git` under
@@ -1037,10 +1077,10 @@ A site the chart did not build needs these steps on its host before
 the export; the chart README's "Exporting from a host the chart did
 not build" gives the detail.
 
-1. Copy the export tool with `gerrit_export_git.py` and
-   `gerrit_export_host.py` into one directory. Where the host's Python
-   is older than 3.8, or it has no `zstd` program, run the tool with a
-   private interpreter:
+1. Copy the export tool with `gerrit_export_git.py`,
+   `gerrit_export_host.py` and `gerrit_export_start.py` into one
+   directory. Where the host's Python is older than 3.8, or it has no
+   `zstd` program, run the tool with a private interpreter:
    `uv run --no-project --python 3.14 gerrit-site-export.py backup --site <site> --out <dir> ...`.
 2. Leave out with `--exclude` shell and editor history,
    configuration-management agent state and keys, dated copies of

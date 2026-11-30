@@ -133,6 +133,21 @@ auth:
     # group sync into saml/<name> groups. See "Group membership sync"
     # in the chart README.
     memberOfAttr: null
+    # Named alternative [saml] settings, rendered and checked with the
+    # keys above, which are the default profile. Each holds [saml]
+    # keys, metadataUrl or metadataFromSecret, and existingSecret; a
+    # key it sets, null included, replaces the default profile's, and
+    # one it leaves out takes the default's. Names are lower-case
+    # letters, digits and hyphens, and not "default". The runtime
+    # overrides key chart.saml.profile chooses one at the next start.
+    # See "Profiles" under "SAML" in the chart README.
+    profiles: {}
+    # profiles:
+    #   lfx:
+    #     metadataUrl: https://idp-b.example.org/metadata
+    #     serviceProviderEntityId: SAML2Client
+    #     memberOfAttr: Groups
+    #     existingSecret: ""   # "" keeps the default profile's Secret
 
 # sendemail.smtpPass comes from secrets.secureConfig
 sendemail:

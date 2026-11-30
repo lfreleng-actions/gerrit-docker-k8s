@@ -49,6 +49,8 @@ Configuration comes from the environment the chart sets:
 - ``SITE_IMPORT_REINDEX``, ``SITE_IMPORT_VERIFY``: ``true`` or ``false``
 - ``SITE_IMPORT_SCRATCH``: the scratch volume
 - ``SITE_IMPORT_SAML_KEYSTORE``: the keystore from the SAML Secret
+- ``SITE_IMPORT_RUNTIME_OVERRIDES``: the runtime overrides ConfigMap,
+  with SAML profiles, to check the profile ``site-init`` will choose
 - ``SITE_IMPORT_SECURE_KEYS``: the ``secure.config`` names the chart
   writes, space separated
 - ``SITE_IMPORT_JAVA_HEAP``: heap options for ``init`` and ``reindex``,
@@ -260,9 +262,7 @@ def stage(settings: Settings) -> tuple[Imported, Path]:
     if not config.is_file() or not store.is_dir():
         raise SiteImportError("the archives hold no site/etc/gerrit.config or git/")
     skip_regenerated(absolute, config, settings.tools_bin)
-    archive_id = check_identity(
-        site, settings.rendered / "gerrit.config", manifest, settings.saml_keystore
-    )
+    archive_id = check_identity(site, settings, manifest)
     if settings.verify:
         check_repositories(store, manifest)
         check_host_keys(site / "etc", manifest, exact=True)
