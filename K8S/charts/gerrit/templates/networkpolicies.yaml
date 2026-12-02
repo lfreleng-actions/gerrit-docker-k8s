@@ -107,4 +107,10 @@ spec:
         - protocol: TCP
           port: {{ int . }}
     {{- end }}
+    {{- with include "gerrit.g2pEgressPort" . }}
+    # The git repository g2p-install fetches hooks.g2p.commit from
+    - ports:
+        - protocol: TCP
+          port: {{ int . }}
+    {{- end }}
 {{- end }}

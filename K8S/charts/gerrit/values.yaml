@@ -398,6 +398,13 @@ hooks:
       - patchset-created
       - comment-added
       - change-merged
+    # Run this gerrit-to-platform instead of the image's. Set at most
+    # one: a release on PyPI, or a full commit SHA in `repository`.
+    # Both empty runs the image's copy. Changing either rolls the pod.
+    # See "Pinning gerrit-to-platform" in the chart README.
+    version: ""        # for example 0.4.0
+    commit: ""         # 40 lower-case hex characters
+    repository: https://gerrit.linuxfoundation.org/infra/releng/gerrit_to_platform
 
 # Free-form sections; for trackingid each map is one subsection, for
 # example {jira: {match: "...", system: JIRA, link: "..."}}

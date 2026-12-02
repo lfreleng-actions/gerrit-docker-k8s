@@ -779,6 +779,57 @@ point for. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* The gerrit-to-platform g2p-install puts in place of the image's,
+as JSON: {"version": ...} for hooks.g2p.version, {"commit": ...,
+"repository": ...} for hooks.g2p.commit, or {} when neither is set.
+Fails on both set, on either without hooks.g2p.enabled, on a version
+that is not one PEP 440 release, on a commit that is not a full SHA,
+so a pin cannot move, and on a repository that is not a plain https://
+URL without credentials, a query or a fragment: uv drops either before
+it reads the @<commit> appended to it and installs the default branch. */}}
+{{- define "gerrit.g2pOverride" -}}
+{{- $g2p := dig "g2p" (dict) (default dict .Values.hooks) -}}
+{{- $version := toString (default "" $g2p.version) -}}
+{{- $commit := toString (default "" $g2p.commit) -}}
+{{- $override := dict -}}
+{{- if and $version $commit -}}
+{{- fail "set hooks.g2p.version or hooks.g2p.commit, not both" -}}
+{{- end -}}
+{{- if or $version $commit -}}
+{{- if not (include "gerrit.g2pEnabled" .) -}}
+{{- fail (printf "hooks.g2p.%s needs hooks.g2p.enabled" (ternary "version" "commit" (ne $version ""))) -}}
+{{- end -}}
+{{- end -}}
+{{- if $version -}}
+{{- if not (regexMatch `^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$` $version) -}}
+{{- fail (printf "hooks.g2p.version %q is not a gerrit-to-platform release such as 0.4.0, 0.5.0rc1 or 0.4.1.post1" $version) -}}
+{{- end -}}
+{{- $_ := set $override "version" $version -}}
+{{- else if $commit -}}
+{{- if not (regexMatch `^[0-9a-f]{40}$` $commit) -}}
+{{- fail (printf "hooks.g2p.commit %q must be a full commit SHA, 40 lower-case hex characters; branches, tags and short SHAs can move" $commit) -}}
+{{- end -}}
+{{- $repository := toString (default "" $g2p.repository) -}}
+{{- if not (regexMatch `^https://[^\s"'@?#]+$` $repository) -}}
+{{- fail (printf "hooks.g2p.repository %q must be an https:// URL without whitespace, quotes, credentials, a query or a fragment" $repository) -}}
+{{- end -}}
+{{- $_ := set $override "commit" $commit -}}
+{{- $_ := set $override "repository" $repository -}}
+{{- end -}}
+{{- toJson $override -}}
+{{- end -}}
+
+{{/* TCP port of hooks.g2p.repository when the NetworkPolicy needs a
+rule for it: hooks.g2p.commit set and the port not 443, which is
+always allowed, as hooks.g2p.version's PyPI is; else empty */}}
+{{- define "gerrit.g2pEgressPort" -}}
+{{- $override := include "gerrit.g2pOverride" . | fromJson -}}
+{{- if $override.commit -}}
+{{- $port := include "gerrit.urlPort" $override.repository | int -}}
+{{- if and $port (ne $port 443) }}{{ $port }}{{ end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* hooks.scripts, checked: each name a hook name, and none also
 listed in hooks.g2p.hooks */}}
 {{- define "gerrit.hookScripts" -}}

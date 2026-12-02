@@ -114,6 +114,13 @@ items:
             # plugins.lfs.existingSecret (on the s3 backend) and
             # metrics.existingSecret when the values enable the feature
             # that reads each one.
+            # To run a gerrit-to-platform other than the image's, with
+            # hooks.g2p.enabled, pin a PyPI release (or hooks.g2p.commit,
+            # a full commit SHA); see "Pinning gerrit-to-platform" in
+            # the chart README:
+            #   hooks:
+            #     g2p:
+            #       version: 0.4.0
             valuesObject:
               secrets:
                 admin:

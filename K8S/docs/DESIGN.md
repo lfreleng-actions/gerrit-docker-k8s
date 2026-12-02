@@ -106,10 +106,14 @@ must succeed before the next starts:
    `persistence.volumePermissions.enabled`: chowns anything on the
    volume the `gerrit` user (UID 1001) does not own, for provisioners
    that ignore `fsGroup`.
-2. `site-import`: adopts an existing site from an archive, or records
+2. `g2p-install`, only with `hooks.g2p.version` or `hooks.g2p.commit`:
+   installs that gerrit-to-platform into the `g2p-tools` emptyDir,
+   which `site-init` and `gerrit` mount over `/opt/gerrit-tools`, and
+   fails the pod when the install fails.
+3. `site-import`: adopts an existing site from an archive, or records
    that the site starts fresh, and keeps its state on the volume
    (section 1.7).
-3. `site-init`: copies `gerrit.war` and `gerrit.sh` from the image,
+4. `site-init`: copies `gerrit.war` and `gerrit.sh` from the image,
    replaces the site's plugin and library jars with those named in
    `pluginCatalogue`, and installs the rendered `gerrit.config`,
    `jgit.config`, `notedb.config`, `log4j.properties`, with
@@ -166,10 +170,10 @@ must succeed before the next starts:
    `hooks.scripts` entries and, with `hooks.g2p.enabled`, links to the
    gerrit-to-platform entry points in `/opt/gerrit-tools/bin`, and
    installs `gerrit_to_platform.ini` from its Secret with mode `0600`.
-4. `render-config`: writes `etc/secure.config` from the Secrets, and
+5. `render-config`: writes `etc/secure.config` from the Secrets, and
    `etc/lfs.secure.config` with lfs enabled on the s3 backend
    (section 1.4).
-5. `gerrit`: runs `bin/gerrit.sh run`. `container.javaOptions` names
+6. `gerrit`: runs `bin/gerrit.sh run`. `container.javaOptions` names
    the chart's `etc/log4j.properties` with `-Dlog4j.configuration`, so
    Gerrit skips its built-in loggers: the error log goes to the
    container's stderr as JSON, one object per line, and appenders named
@@ -185,6 +189,19 @@ must succeed before the next starts:
 An init container that fails stops the sequence, so Gerrit never
 starts on a site that an import left half-written or a configuration
 step could not complete.
+
+The gerrit-to-platform the hooks run lives in the image, in the
+`/opt/gerrit-tools` venv, and the hook links `site-init` makes point
+into `/opt/gerrit-tools/bin`. `hooks.g2p.version` and
+`hooks.g2p.commit` replace it by shadowing that path with an emptyDir
+that `g2p-install` fills, rather than by installing onto the site
+volume. The path stays the one `site-init.sh`, `site-import.py`, the
+export tool and `g2p_paths.py` accept for a hook link, so none of them
+change and an exported site's links stay valid on any image; the venv's
+shebangs name that path too. Nothing of it persists on the volume, so
+clearing the value and rolling the pod returns to the image's copy
+with nothing left to clean up, and backups and exports never carry a
+venv built for one image's Python.
 
 ### 1.4 Configuration rendered from values and Secrets
 
@@ -752,7 +769,11 @@ beyond TCP 443. So is the site import rule: with
 `siteImport.source.type: https`, the chart allows TCP egress to the
 port of `siteImport.source.url` and to each port in
 `siteImport.source.egressPorts`, which covers the URLs a Secret holds;
-with `s3`, to the port of `siteImport.source.s3.endpoint`.
+with `s3`, to the port of `siteImport.source.s3.endpoint`. So is the
+gerrit-to-platform rule: with `hooks.g2p.commit` set, the chart allows
+TCP egress to the port of `hooks.g2p.repository`; an `https://` URL
+on the default port, like PyPI for `hooks.g2p.version`, needs no rule
+beyond TCP 443.
 
 | Feature | Egress | Rendered when |
 | ------- | ------ | ------------- |
@@ -762,6 +783,7 @@ with `s3`, to the port of `siteImport.source.s3.endpoint`.
 | SAML identity provider metadata | The port of `auth.saml.metadataUrl`; TCP 443 for an `https` URL on the default port | `auth.saml.metadataUrl` is set (#235) |
 | Jira issue tracker | The port of `plugins.its-jira.url`; TCP 443 for an `https` URL on the default port | `plugins.its-jira.enabled` |
 | Git LFS on S3 | The port of `plugins.lfs.s3.hostname`; TCP 443 when it names none | `plugins.lfs.enabled` with `storage.backend: s3` |
+| gerrit-to-platform from git | The port of `hooks.g2p.repository`; TCP 443 for an `https` URL on the default port | `hooks.g2p.commit` is set |
 | Mail | The SMTP relay's port | Mail is configured |
 | Replication | SSH or HTTPS to the replication targets | Replication is configured |
 | Anything else | `networkPolicy.extraEgress`, a list of `NetworkPolicyEgressRule` objects appended as given | The operator sets it |

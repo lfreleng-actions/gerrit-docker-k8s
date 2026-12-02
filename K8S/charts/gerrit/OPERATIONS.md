@@ -1121,6 +1121,58 @@ catalogue instead:
 
 Disabling a plugin removes its jar but leaves its data under `data/`.
 
+### Upgrade gerrit-to-platform without a new image
+
+The hooks run the gerrit-to-platform in the image unless
+`hooks.g2p.version` or `hooks.g2p.commit` names another; see
+[Pinning gerrit-to-platform](README.md#pinning-gerrit-to-platform).
+To roll out a fix or try a commit ahead of an image release:
+
+1. Set one of them in the release's values, with `hooks.g2p.enabled`
+   already on:
+
+   ```yaml
+   hooks:
+     g2p:
+       version: 0.4.1      # a release on PyPI, or instead:
+       # commit: <40 lower-case hex characters>
+   ```
+
+2. Upgrade. The value sits in the pod template, so the StatefulSet
+   rolls the pod:
+
+   ```sh
+   helm upgrade "$release" "$chart" --version "$version" -n "$ns" \
+     -f "$values"
+   ```
+
+3. Check what the new pod installed. The `g2p-install` log names the
+   version, the commit when you named one, and every package in the
+   venv:
+
+   ```sh
+   kubectl -n "$ns" logs "$fullname-0" -c g2p-install
+   ```
+
+A failed install, such as an unknown version or PyPI out of reach,
+leaves the pod in `Init:Error` or `Init:CrashLoopBackOff` rather than
+start Gerrit on the image's copy: read the same log, then correct the
+value or roll back. The StatefulSet is `OrderedReady`, so it waits for
+the failed pod to become ready and does not replace it on the next
+upgrade alone. After upgrading with the corrected or cleared values,
+delete the pod so the StatefulSet recreates it from the new template:
+
+```sh
+kubectl -n "$ns" delete pod "$fullname-0"
+```
+
+To roll back, clear the value, `version: ""` and `commit: ""`, and
+upgrade again. The pod rolls once more and the hooks run the image's
+copy, with nothing left on the site volume to clean up; delete the pod
+too after a failed install. Once an image release carries the
+fix, prefer it: Dependabot keeps `docker/requirements.txt`
+hash-pinned, and the image needs no network at start.
+
 ### Purge caches and prune indexes
 
 Gerrit flushes its in-memory caches online:
