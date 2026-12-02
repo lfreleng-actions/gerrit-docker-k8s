@@ -92,14 +92,12 @@ def assert_installs(docs: list[Any], env: dict[str, str]) -> None:
 
 
 @needs_helm
-@pytest.mark.xfail(strict=True, reason="hooks.g2p.version not implemented yet")
 def test_version_installs_from_pypi(tmp_path: Path) -> None:
     docs = render(tmp_path, g2p_values(version=VERSION))
     assert_installs(docs, {"GERRIT_G2P_VERSION": VERSION})
 
 
 @needs_helm
-@pytest.mark.xfail(strict=True, reason="hooks.g2p.commit not implemented yet")
 def test_commit_installs_from_the_repository(tmp_path: Path) -> None:
     docs = render(tmp_path, g2p_values(commit=COMMIT))
     assert_installs(
@@ -108,7 +106,6 @@ def test_commit_installs_from_the_repository(tmp_path: Path) -> None:
 
 
 @needs_helm
-@pytest.mark.xfail(strict=True, reason="hooks.g2p.version not implemented yet")
 def test_changing_the_version_rolls_the_pod(tmp_path: Path) -> None:
     def template(version: str) -> Any:
         sts = find(
@@ -121,7 +118,6 @@ def test_changing_the_version_rolls_the_pod(tmp_path: Path) -> None:
 
 
 @needs_helm
-@pytest.mark.xfail(strict=True, reason="hooks.g2p.version not implemented yet")
 @pytest.mark.parametrize("version", ["0.5.0rc1", "0.4.1.post1", "1.0.dev2", "2"])
 def test_version_accepts_a_release(tmp_path: Path, version: str) -> None:
     install = container(render(tmp_path, g2p_values(version=version)), "g2p-install")
@@ -129,7 +125,6 @@ def test_version_accepts_a_release(tmp_path: Path, version: str) -> None:
 
 
 @needs_helm
-@pytest.mark.xfail(strict=True, reason="hooks.g2p override not validated yet")
 @pytest.mark.parametrize(
     ("values", "message"),
     [
@@ -193,12 +188,9 @@ def test_invalid_override_fails(
             {"version": VERSION, "repository": "https://gerrit.example.org:8443/g2p"},
             set(),
         ),
-        pytest.param(
+        (
             {"commit": COMMIT, "repository": "https://gerrit.example.org:8443/g2p"},
             {8443},
-            marks=pytest.mark.xfail(
-                strict=True, reason="g2p repository egress not implemented yet"
-            ),
         ),
     ],
 )
@@ -292,7 +284,6 @@ def uv_calls(env: dict[str, str]) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.xfail(strict=True, reason="g2p-install.sh not written yet")
 @pytest.mark.parametrize(
     ("env", "requirement"),
     [
@@ -340,7 +331,6 @@ def test_install_passes_one_requirement(
         assert COMMIT in proc.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="g2p-install.sh not written yet")
 def test_install_fails_on_a_missing_entry_point(stubs: dict[str, str]) -> None:
     env = {**stubs, "GERRIT_G2P_VERSION": VERSION, "STUB_UV_SKIP": "comment-added"}
     proc = run_install(env)
@@ -348,7 +338,6 @@ def test_install_fails_on_a_missing_entry_point(stubs: dict[str, str]) -> None:
     assert "comment-added" in proc.stderr
 
 
-@pytest.mark.xfail(strict=True, reason="g2p-install.sh not written yet")
 def test_install_fails_when_uv_fails(stubs: dict[str, str]) -> None:
     proc = run_install({**stubs, "GERRIT_G2P_VERSION": VERSION, "STUB_UV_FAIL": "3"})
     assert proc.returncode != 0
@@ -358,7 +347,6 @@ def test_install_fails_when_uv_fails(stubs: dict[str, str]) -> None:
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="g2p-install.sh not written yet")
 @pytest.mark.parametrize(
     ("env", "message"),
     [

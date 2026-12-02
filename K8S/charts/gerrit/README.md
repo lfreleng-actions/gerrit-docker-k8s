@@ -43,7 +43,7 @@ admin toolbox.
 | `CronJob` and `NetworkPolicy` `<fullname>-backup` | With `backup.enabled`; see [Backups](#backups) |
 | `CronJob` `<fullname>-log-cleanup`, `NetworkPolicy` `<fullname>-log-cleanup-deny` | With `logs.retentionDays` above `0`; see [Logs](#logs) |
 | `Deployment`, `ConfigMap` and `NetworkPolicy` `<fullname>-toolbox` | With `toolbox.enabled`, at zero replicas; see [Admin toolbox](#admin-toolbox) |
-| `NetworkPolicy` (two)             | Default deny; allow ingress to 8080 (from `networkPolicy.ingressNamespaceSelector` when set, and then also from `networkPolicy.metricsNamespaceSelector` with the metrics plugin) and 29418, egress to DNS, HTTPS and, with mail configured, the SMTP relay's port, with replication enabled, each remote's port, with `auth.saml.metadataUrl`, its port, with `plugins.its-jira.enabled`, the Jira URL's port, with `plugins.lfs.enabled` on the `s3` backend, the port of `plugins.lfs.s3.hostname`, and with an `https` `siteImport.source`, its URL's port and `siteImport.source.egressPorts` |
+| `NetworkPolicy` (two)             | Default deny; allow ingress to 8080 (from `networkPolicy.ingressNamespaceSelector` when set, and then also from `networkPolicy.metricsNamespaceSelector` with the metrics plugin) and 29418, egress to DNS, HTTPS and, with mail configured, the SMTP relay's port, with replication enabled, each remote's port, with `auth.saml.metadataUrl`, its port, with `plugins.its-jira.enabled`, the Jira URL's port, with `plugins.lfs.enabled` on the `s3` backend, the port of `plugins.lfs.s3.hostname`, with `hooks.g2p.commit`, the port of `hooks.g2p.repository`, and with an `https` `siteImport.source`, its URL's port and `siteImport.source.egressPorts` |
 
 The Secrets carry `helm.sh/resource-policy: keep` and
 `argocd.argoproj.io/sync-options: Prune=false,Delete=false`, so they
@@ -89,11 +89,14 @@ empty or absent optional key leaves its entry out of `secure.config`.
 1. `volume-permissions` (only with
    `persistence.volumePermissions.enabled`) chowns anything on the site
    volume the `gerrit` user (UID 1001) does not own.
-2. `site-import` records a fresh site, or adopts a site exported with
+2. `g2p-install` (only with `hooks.g2p.version` or `hooks.g2p.commit`)
+   installs that gerrit-to-platform in place of the image's; see
+   [Pinning gerrit-to-platform](#pinning-gerrit-to-platform).
+3. `site-import` records a fresh site, or adopts a site exported with
    `gerrit-site-export.py`, before anything else writes to the volume;
    see [Site import](#site-import). Once the site's state is
    `complete` it does nothing.
-3. `site-init` copies `gerrit.war` and `gerrit.sh` from the image,
+4. `site-init` copies `gerrit.war` and `gerrit.sh` from the image,
    replaces everything in the site's `plugins/` and `lib/`, hidden
    files too, with the jars named in
    `pluginCatalogue`, plus `replication` with `replication.enabled`
@@ -122,11 +125,11 @@ empty or absent optional key leaves its entry out of `secure.config`.
    `hooks.enabled` it then fills the hooks directory, and with
    `hooks.g2p.enabled` installs `gerrit_to_platform.ini`; see
    [Hooks](#hooks).
-4. `render-config` rewrites `etc/secure.config` from the Secrets,
+5. `render-config` rewrites `etc/secure.config` from the Secrets,
    creating it with mode `0600` before writing any value, and with
    `plugins.lfs.enabled` on the `s3` backend writes
    `etc/lfs.secure.config` the same way; otherwise it removes that file.
-5. `gerrit` runs `bin/gerrit.sh run`. A startup probe allows ten
+6. `gerrit` runs `bin/gerrit.sh run`. A startup probe allows ten
    minutes for `<urlPrefix>/config/server/version` to answer, since
    the daemon loads its caches and indexes before it serves. The
    readiness probe then calls
@@ -274,6 +277,9 @@ Argo CD; `K8S/docs/DESIGN.md` section 6 explains its settings.
 | `hooks.g2p.enabled`                      | `false`                          | gerrit-to-platform handles `hooks.g2p.hooks`; needs a replication remote |
 | `hooks.g2p.existingSecret`               | `""`                             | Secret with `gerrit_to_platform.ini`; `""` creates `<fullname>-g2p` |
 | `hooks.g2p.hooks`                        | `patchset-created`, `comment-added`, `change-merged` | Hooks linked to the g2p entry points |
+| `hooks.g2p.version`                      | `""`                             | A gerrit-to-platform release from PyPI to run instead of the image's; see [Pinning gerrit-to-platform](#pinning-gerrit-to-platform) |
+| `hooks.g2p.commit`                       | `""`                             | A full commit SHA in `hooks.g2p.repository` to run instead of the image's |
+| `hooks.g2p.repository`                   | `https://gerrit.linuxfoundation.org/infra/releng/gerrit_to_platform` | `https://` git repository `hooks.g2p.commit` installs from |
 | `plugins.its-jira.enabled`               | `false`                          | Adds `its-jira`; see [Issue tracker](#issue-tracker)       |
 | `plugins.its-jira.url`                   | `""`                             | `its-jira.url`; required, `http` or `https`                |
 | `plugins.its-jira.existingSecret`        | `""`                             | Secret with `username` and `password`; `""` creates `<fullname>-its-jira` |
@@ -1784,6 +1790,48 @@ hooks:
     enabled: true
     existingSecret: gerrit-g2p
 ```
+
+### Pinning gerrit-to-platform
+
+By default the hooks run the gerrit-to-platform the image installs in
+`/opt/gerrit-tools`, which `docker/requirements.txt` pins by hash and
+Dependabot bumps. To run another one without a new image, set one of:
+
+- `hooks.g2p.version`, a release on PyPI such as `0.4.0`, `0.5.0rc1`
+  or `0.4.1.post1`; ranges and operators are refused;
+- `hooks.g2p.commit`, a full 40-character lower-case commit SHA in
+  `hooks.g2p.repository`, an `https://` URL without credentials, a
+  query or a fragment. Branch names, tags and short SHAs are refused,
+  so the pin cannot move under a deployed chart; so is a `?` or `#`,
+  which would swallow the commit and install the default branch.
+
+```yaml
+hooks:
+  g2p:
+    enabled: true
+    version: 0.4.0
+    # or, instead of version:
+    # commit: 0f2841bfcac6381e7e7b5778ee009398b212d900
+```
+
+Either value needs `hooks.g2p.enabled`, and setting both fails the
+render. With one set, the `g2p-install` init container creates a venv
+in the `g2p-tools` emptyDir and installs that gerrit-to-platform into
+it; `site-init` and `gerrit` mount the volume over
+`/opt/gerrit-tools`, so the hook links and everything that checks
+them stay as they are. It installs at every pod start, from PyPI over
+port 443, or from the git repository over the port its URL names, 443
+by default; the network policy allows either. It resolves the
+transitive dependencies then, unlike the image's hash-pinned copy: the
+container's log records the installed version, the commit when one
+was asked for, and `uv pip freeze` of the venv. A failed install fails
+the pod rather than fall back to the image's copy. The values sit in the pod template, so changing either rolls the
+pod with `helm upgrade` or an Argo CD sync; clearing both returns to
+the image's copy.
+
+Use the override to roll out a fix or try a commit ahead of a release,
+and keep the image, with Dependabot bumping
+`docker/requirements.txt`, as the long-term pin.
 
 ## Issue tracker
 

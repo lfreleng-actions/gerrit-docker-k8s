@@ -6,6 +6,7 @@ SPDX-FileCopyrightText: 2026 The Linux Foundation
 {{- $versionPath := printf "%s/config/server/version" (include "gerrit.urlPrefix" .) }}
 {{- $readinessPath := include "gerrit.readinessProbePath" . }}
 {{- $samlProfiles := include "gerrit.samlProfiles" . | fromJson }}
+{{- $g2pOverride := include "gerrit.g2pOverride" . | fromJson }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -66,6 +67,42 @@ spec:
           volumeMounts:
             - name: site
               mountPath: /mnt/site
+        {{- end }}
+        {{- if $g2pOverride }}
+        # Installs the gerrit-to-platform hooks.g2p.version or
+        # hooks.g2p.commit names into g2p-tools, which shadows the
+        # image's copy at the same path in site-init and gerrit. Runs
+        # before the import so a failed install stops the pod early.
+        - name: g2p-install
+          image: {{ include "gerrit.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["sh", "/scripts/g2p-install.sh"]
+          terminationMessagePolicy: FallbackToLogsOnError
+          env:
+            - name: HOME
+              value: /tmp
+            - name: UV_CACHE_DIR
+              value: /tmp/uv-cache
+            {{- with $g2pOverride.version }}
+            - name: GERRIT_G2P_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $g2pOverride.commit }}
+            - name: GERRIT_G2P_COMMIT
+              value: {{ . | quote }}
+            - name: GERRIT_G2P_REPOSITORY
+              value: {{ $g2pOverride.repository | quote }}
+            {{- end }}
+          securityContext:
+            {{- include "gerrit.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: g2p-tools
+              mountPath: /opt/gerrit-tools
         {{- end }}
         {{- $importSource := include "gerrit.siteImportSource" . }}
         - name: site-import
@@ -235,6 +272,11 @@ spec:
               mountPath: /g2p
               readOnly: true
             {{- end }}
+            {{- if $g2pOverride }}
+            - name: g2p-tools
+              mountPath: /opt/gerrit-tools
+              readOnly: true
+            {{- end }}
             {{- if .Values.runtimeOverrides.enabled }}
             - name: runtime-overrides
               mountPath: /runtime-overrides
@@ -393,6 +435,13 @@ spec:
               mountPath: /var/gerrit/.ssh
               readOnly: true
             {{- end }}
+            {{- if $g2pOverride }}
+            # The gerrit-to-platform g2p-install put in place of the
+            # image's, which the hooks run
+            - name: g2p-tools
+              mountPath: /opt/gerrit-tools
+              readOnly: true
+            {{- end }}
             {{- if include "gerrit.samlEnabled" . }}
             # The SAML keystore and, from the Secret, the identity
             # provider's metadata; the module writes its own service
@@ -467,6 +516,10 @@ spec:
           secret:
             secretName: {{ include "gerrit.g2pSecretName" . }}
             defaultMode: 0400
+        {{- end }}
+        {{- if $g2pOverride }}
+        - name: g2p-tools
+          emptyDir: {}
         {{- end }}
         {{- if include "gerrit.samlEnabled" . }}
         - name: saml
