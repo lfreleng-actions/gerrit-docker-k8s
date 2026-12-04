@@ -82,7 +82,12 @@ RUN set -eux; \
 # release build's egress allow-list does not admit its mirrors, so
 # apt-get update would fail there. Removing the source leaves the
 # installed gerrit package alone; rm -f keeps a base image without
-# the file building. The Ubuntu sources are untouched.
+# the file building.
+#
+# The Ubuntu sources point at plain HTTP. The base image ships a CA
+# bundle, so they are switched to HTTPS before the first fetch, and the
+# build fails if any source is still on HTTP: a base image that moved
+# its sources file would otherwise go back to HTTP without a word.
 #
 # apt-get upgrade applies the Ubuntu security updates published since
 # the base image was built, so the release Grype gate does not fail on
@@ -92,6 +97,16 @@ RUN set -eux; \
 # Acquire::Retries rides out short mirror outages on every apt fetch.
 RUN set -eux; \
     rm -f /etc/apt/sources.list.d/GerritForge.list; \
+    sed -i 's|^URIs: http://|URIs: https://|' \
+        /etc/apt/sources.list.d/ubuntu.sources; \
+    if grep -rs --include='*.list' --include='*.sources' \
+        '^[^#]*http://' /etc/apt; then \
+        echo 'An APT source still uses plain HTTP' >&2; \
+        exit 1; \
+    elif [ "$?" -ne 1 ]; then \
+        echo 'The APT source check could not run' >&2; \
+        exit 1; \
+    fi; \
     apt-get -o Acquire::Retries=5 update; \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 upgrade -y; \
     apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
