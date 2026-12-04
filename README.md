@@ -242,7 +242,7 @@ comment-added, change merges).
 | g2p_remote_name_style  | Configured repository name style             | `dash`                                           |
 | g2p_validation_results | JSON array of GitHub check results           | `[{"check_name":"token_valid","passed":true}]`   |
 | g2p_token_provided     | Whether a GitHub token was supplied          | `true` / `false`                                 |
-| g2p_ssh_public_key     | Public key for downstream deploy-key setup   | `ssh-ed25519 AAAA...`                            |
+| g2p_ssh_public_key     | Public key for downstream deploy-key setup   | `ecdsa-sha2-nistp384 AAAA...`                    |
 | g2p_org_audit_results  | JSON array of org-level audit check results  | `[{"check_name":"org_secrets","passed":true}]`   |
 | g2p_org_provisioned    | Whether any org items got auto-provisioned   | `true` / `false`                                 |
 

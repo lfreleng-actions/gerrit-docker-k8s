@@ -158,7 +158,7 @@ but not yet wired up:
    `$GITHUB_STEP_SUMMARY` output.
 
 5. **`generate_ssh_keypair()`** in `g2p_setup.py`
-   (L189-235) provides Ed25519 keypair generation for
+   (L189-235) provides ECDSA P-384 keypair generation for
    Gerrit-side SSH. The same function (or a second
    dedicated call) can serve as the source for the
    `GERRIT_SSH_PRIVKEY` org secret.
@@ -416,7 +416,7 @@ The `g2p_org_token_map` token (or fallback
 ### Credential Reuse from G2P Setup
 
 The G2P setup phase (`g2p_setup.py`) generates or deploys
-an Ed25519 SSH keypair for Gerrit-side replication. The
+an ECDSA P-384 SSH keypair for Gerrit-side replication. The
 design reuses credentials from this phase rather than
 generating new ones:
 

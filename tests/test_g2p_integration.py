@@ -426,7 +426,7 @@ class TestConfigToContainerSetupFlow:
 
         mock_keygen.return_value = (
             pem_block("test"),
-            "ssh-ed25519 AAAAtest gerrit-action-g2p",
+            "ecdsa-sha2-nistp384 AAAAtest gerrit-action-g2p",
         )
         mock_host_keys.return_value = "github.com ssh-ed25519 AAAAhostkey"
 
@@ -435,7 +435,7 @@ class TestConfigToContainerSetupFlow:
 
         assert result.config_path == G2P_INI_PATH
         assert result.hooks_enabled == list(VALID_HOOKS)
-        assert result.ssh_public_key.startswith("ssh-ed25519")
+        assert result.ssh_public_key.startswith("ecdsa-sha2-nistp384")
         assert result.replication_remote_configured is True
 
         # Docker should have been called multiple times
@@ -461,7 +461,7 @@ class TestConfigToContainerSetupFlow:
         with patch("g2p_setup.generate_ssh_keypair") as mock_keygen:
             mock_keygen.return_value = (
                 pem_block("test", KEY),
-                "ssh-ed25519 AAAAgenerated gerrit-action-g2p",
+                "ecdsa-sha2-nistp384 AAAAgenerated gerrit-action-g2p",
             )
             result = setup_g2p(config, docker, "container456")
 
@@ -846,7 +846,7 @@ class TestDeferredConfigPattern:
 
         mock_keygen.return_value = (
             pem_block("private", KEY),
-            "ssh-ed25519 AAAAdeferred gerrit-action-g2p",
+            "ecdsa-sha2-nistp384 AAAAdeferred gerrit-action-g2p",
         )
         mock_host_keys.return_value = "github.com ssh-ed25519 AAAAhostkey"
 
