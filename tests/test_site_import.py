@@ -458,6 +458,8 @@ def manifest_with(path: Path, **changes: Any) -> Path:
         ({"saml_profile": 7}, "is not a SAML profile name"),
         ({"saml_profile": ""}, "is not a SAML profile name"),
         ({"saml_profile": "lfx/../x"}, "is not a SAML profile name"),
+        ({"schema": True}, "not a schema 1 manifest"),
+        ({"schema": 1.0}, "not a schema 1 manifest"),
     ],
 )
 def test_manifest_is_refused(
@@ -466,6 +468,18 @@ def test_manifest_is_refused(
     module = load()
     with pytest.raises(module.SiteImportError, match=message):
         module.load_manifest(manifest_with(tmp_path / "m.json", **changes), "")
+
+
+@pytest.mark.parametrize(
+    "text", ["[" * 100_000 + "]" * 100_000, '{"schema": ' + "1" * 5000 + "}"]
+)
+def test_manifest_beyond_parser_limits_is_refused(tmp_path: Path, text: str) -> None:
+    module = load()
+    path = tmp_path / "m.json"
+    path.write_text(text)
+    # Python 3.14 parses the nesting and refuses it as the wrong shape
+    with pytest.raises(module.SiteImportError, match="not JSON|not a schema 1"):
+        module.load_manifest(path, "")
 
 
 def test_manifest_pin(tmp_path: Path) -> None:
@@ -500,6 +514,15 @@ def test_source_version_is_refused(
     archive = load_archive()
     with pytest.raises(archive.SiteImportError, match=message):
         archive.check_source_version({"gerrit_version": version}, allow_unknown=allow)
+
+
+def test_source_version_too_long_for_int_is_unknown() -> None:
+    archive = load_archive()
+    version = "3." + "9" * 5000
+    assert archive.source_release({"gerrit_version": version}) is None
+    with pytest.raises(archive.SiteImportError, match="allowUnknownSourceVersion"):
+        archive.check_source_version({"gerrit_version": version}, allow_unknown=False)
+    archive.check_source_version({"gerrit_version": version}, allow_unknown=True)
 
 
 @pytest.mark.parametrize("version", [None, "", "unknown"])

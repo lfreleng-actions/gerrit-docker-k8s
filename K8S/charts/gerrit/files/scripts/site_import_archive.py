@@ -116,11 +116,14 @@ def load_manifest(path: Path, pin: str) -> tuple[dict[str, Any], str]:
         raise SiteImportError(
             f"manifest.json has sha256 {digest}, not the expected {pin}"
         )
+    # ValueError covers bad UTF-8 and over-long integers too
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise SiteImportError("manifest.json is not JSON") from exc
-    if not isinstance(data, dict) or data.get("schema") != 1:
+    # type() and not ==, which would take true and 1.0 for 1
+    schema = data.get("schema") if isinstance(data, dict) else None
+    if type(schema) is not int or schema != 1:
         raise SiteImportError("manifest.json is not a schema 1 manifest")
     if data.get("mode") not in IMPORT_MODES:
         raise SiteImportError(
@@ -155,7 +158,11 @@ def load_manifest(path: Path, pin: str) -> tuple[dict[str, Any], str]:
 def source_release(manifest: dict[str, Any]) -> tuple[int, ...] | None:
     """The source's Gerrit release from the manifest, or None if unrecognised."""
     found = RELEASE.match(str(manifest.get("gerrit_version") or ""))
-    return tuple(int(part or 0) for part in found.groups()) if found else None
+    try:
+        return tuple(int(part or 0) for part in found.groups()) if found else None
+    except ValueError:
+        # A part longer than the interpreter converts to an int
+        return None
 
 
 def check_source_version(manifest: dict[str, Any], allow_unknown: bool) -> None:
