@@ -121,9 +121,11 @@ def decode_org_tokens(
             f"decoded bytes are not valid UTF-8: {exc}"
         ) from exc
 
+    # ValueError covers an integer over the interpreter's digit limit
+    # and RecursionError deeply nested arrays, neither a JSONDecodeError
     try:
         entries = json.loads(decoded)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ConfigError(
             f"Failed to parse g2p_org_token_map — bad JSON: {exc}"
         ) from exc
@@ -144,6 +146,10 @@ def decode_org_tokens(
         if not org or not token:
             raise ConfigError(
                 "g2p_org_token_map entries must have 'github_org' and 'token' fields"
+            )
+        if not isinstance(org, str) or not isinstance(token, str):
+            raise ConfigError(
+                "g2p_org_token_map entries' 'github_org' and 'token' must be strings"
             )
         result[org] = token
 
@@ -173,7 +179,7 @@ def _parse_comment_mappings(raw: str) -> dict[str, str]:
 
     try:
         parsed: Any = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ConfigError(f"g2p_comment_mappings is not valid JSON: {exc}") from exc
 
     if not isinstance(parsed, dict):
