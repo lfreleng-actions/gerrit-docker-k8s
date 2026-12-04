@@ -829,6 +829,17 @@ def test_unpack_refuses_members_outside(tmp_path: Path, name: str) -> None:
 
 
 @needs_tools
+def test_unpack_refuses_a_member_nested_past_the_recursion_limit(
+    tmp_path: Path,
+) -> None:
+    module = load()
+    name = "site/" + "d/" * (sys.getrecursionlimit() + 100) + "f"
+    archive = tar_zst(tmp_path / "site.tar.zst", {name: b"x"})
+    with pytest.raises(module.SiteImportError, match="cannot unpack site.tar.zst"):
+        module.unpack(archive, tmp_path / "out")
+
+
+@needs_tools
 def test_unpack_stops_decompressing_a_refused_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

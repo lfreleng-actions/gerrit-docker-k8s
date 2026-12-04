@@ -224,7 +224,9 @@ def unpack(
                 tar.extract(member, dest, filter="data")
             else:
                 finished = True
-    except (OSError, tarfile.TarError) as exc:
+    # os.makedirs, which extract() runs, recurses once per missing
+    # directory, so a member nested deeply enough exhausts the stack
+    except (OSError, tarfile.TarError, RecursionError) as exc:
         failure = failure or f"cannot unpack {archive.name}: {exc}"
     finally:
         # A refused archive is not read to its end: draining it would
