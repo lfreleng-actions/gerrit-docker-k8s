@@ -143,7 +143,7 @@ class G2PSetupResult:
             ``/var/gerrit/logs/g2p-hooks.log``).
         ssh_public_key: Public key (for downstream deploy-key setup).
         ssh_private_key:
-            The Ed25519 SSH private key generated for the Gerrit
+            The ECDSA P-384 SSH private key generated for the Gerrit
             container's *outbound* connection to ``github.com``
             (i.e. ``~/.ssh/g2p_github_key`` inside the container).
             This is the key the Gerrit-side push-replication
@@ -158,7 +158,7 @@ class G2PSetupResult:
             documentation).  The current org-provisioning code
             reuses this same field for ``GERRIT_SSH_PRIVKEY``
             because the two keypairs happen to be derived from
-            the same Ed25519 generator and both ends of the loop
+            the same ECDSA P-384 generator and both ends of the loop
             run inside this action; that mapping is documented in
             ``provision_org_config`` and will be tightened in a
             follow-up that splits Gerrit-auth and GitHub-auth
@@ -212,8 +212,8 @@ def setup_g2p_ssh(
 
     Handles:
 
-    1. SSH private key — uses provided key or generates a new Ed25519
-       keypair.
+    1. SSH private key — uses provided key or generates a new ECDSA
+       P-384 keypair.
     2. ``known_hosts`` — appends github.com host keys (provided or
        scanned).
     3. SSH client config — adds a ``Host github.com`` block with
@@ -255,7 +255,7 @@ def setup_g2p_ssh(
         public_key = _derive_public_key(private_key)
     else:
         # Generate a new keypair
-        logger.info("No SSH key provided; generating Ed25519 keypair")
+        logger.info("No SSH key provided; generating ECDSA P-384 keypair")
         try:
             private_key, public_key = generate_ssh_keypair()
             deploy_private_key(docker, cid, key_path, private_key)

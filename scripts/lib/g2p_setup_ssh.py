@@ -44,7 +44,7 @@ GITHUB_HOST_KEY_ED25519 = (
 
 
 def generate_ssh_keypair() -> tuple[str, str]:
-    """Generate an Ed25519 SSH keypair for g2p.
+    """Generate an ECDSA P-384 SSH keypair for g2p.
 
     The keypair is created in a temporary directory and both files are
     read into memory before the directory is cleaned up.
@@ -66,7 +66,9 @@ def generate_ssh_keypair() -> tuple[str, str]:
                 [
                     "ssh-keygen",
                     "-t",
-                    "ed25519",
+                    "ecdsa",
+                    "-b",
+                    "384",
                     "-f",
                     key_path,
                     "-N",

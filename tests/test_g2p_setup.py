@@ -333,7 +333,7 @@ class TestGenerateSshKeypair:
     @patch("g2p_setup.subprocess.run")
     def test_successful_generation(self, mock_run: MagicMock, tmp_path: Path) -> None:
         private_key_content = pem_block("key")
-        public_key_content = "ssh-ed25519 AAAAC3test gerrit-action-g2p"
+        public_key_content = "ecdsa-sha2-nistp384 AAAAE2test gerrit-action-g2p"
 
         def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             # Find the -f argument to determine the key path
@@ -346,14 +346,16 @@ class TestGenerateSshKeypair:
         mock_run.side_effect = fake_run
         private, public = generate_ssh_keypair()
         assert pem_header() in private
-        assert public.startswith("ssh-ed25519")
+        assert public.startswith("ecdsa-sha2-nistp384")
 
         # Verify ssh-keygen was called with correct args
         mock_run.assert_called_once()
         call_args = mock_run.call_args[0][0]
         assert "ssh-keygen" in call_args
-        assert "-t" in call_args
-        assert "ed25519" in call_args
+        t_idx = call_args.index("-t")
+        assert call_args[t_idx + 1] == "ecdsa"
+        b_idx = call_args.index("-b")
+        assert call_args[b_idx + 1] == "384"
 
     @patch("g2p_setup.subprocess.run")
     def test_keygen_failure_raises(self, mock_run: MagicMock) -> None:
@@ -902,7 +904,7 @@ class TestSetupG2pSsh:
         with patch("g2p_setup.generate_ssh_keypair") as mock_keygen:
             mock_keygen.return_value = (
                 pem_block("private", KEY),
-                "ssh-ed25519 AAAAgenerated gerrit-action-g2p",
+                "ecdsa-sha2-nistp384 AAAAgenerated gerrit-action-g2p",
             )
             public_key, private_key = setup_g2p_ssh(docker, CID, config)
 
