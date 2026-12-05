@@ -1447,6 +1447,32 @@ runs those instead, because they need network access at scan time,
 more room than pre-commit.ci gives a hook environment, or, like
 `actionlint-shellcheck`, longer than its 180-second limit.
 
+### Fuzzing
+
+The harnesses under `tests/fuzz/` feed generated input to the code
+that parses untrusted data and check each result against the
+documented contract:
+
+- `fuzz_g2p_inputs.py`: the gerrit-to-platform token and comment
+  mapping decoders, interval parsing and path normalisation
+- `fuzz_site_import_manifest.py`: the site import manifest loader and
+  the source release check
+- `fuzz_site_import_unpack.py`: the per-member checks site import
+  applies while unpacking an archive
+
+They run under [Atheris](https://github.com/google/atheris), which
+the project does not install. Each harness passes its options to
+libFuzzer and starts from its built-in seeds:
+
+```bash
+pip install atheris
+python tests/fuzz/fuzz_g2p_inputs.py -max_total_time=60
+```
+
+Pass a crash file in place of the options to replay one input. The
+test suite replays every seed through `tests/test_fuzz_harnesses.py`
+without Atheris.
+
 ## License
 
 Apache-2.0

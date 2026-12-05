@@ -182,6 +182,14 @@ class TestParseCommentMappings:
         result = _parse_comment_mappings('{"recheck": "verify"}')
         assert result == {"recheck": "verify"}
 
+    @pytest.mark.parametrize(
+        "raw", ["[" * 100_000 + "]" * 100_000, '{"a": ' + "1" * 5000 + "}"]
+    )
+    def test_json_beyond_parser_limits_raises(self, raw: str) -> None:
+        # Python 3.14 parses the nesting and refuses it as the wrong shape
+        with pytest.raises(ConfigError):
+            _parse_comment_mappings(raw)
+
     def test_extended_production_mappings(self) -> None:
         raw = json.dumps(
             {
@@ -964,6 +972,33 @@ class TestDecodeOrgTokens:
         b64 = base64.b64encode(data.encode()).decode()
         with pytest.raises(ConfigError, match="github_org.*token"):
             decode_org_tokens(b64)
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {"github_org": ["org-a"], "token": "<github-pat>"},
+            {"github_org": {"o": 1}, "token": "<github-pat>"},
+            {"github_org": 5, "token": "<github-pat>"},
+            {"github_org": "org-a", "token": 7},
+            {"github_org": "org-a", "token": True},
+        ],
+    )
+    def test_non_string_fields(self, entry: dict[str, object]) -> None:
+        import base64
+
+        b64 = base64.b64encode(json.dumps([entry]).encode()).decode()
+        with pytest.raises(ConfigError, match="must be strings"):
+            decode_org_tokens(b64)
+
+    @pytest.mark.parametrize(
+        "raw", [b"[" * 100_000 + b"]" * 100_000, b"[" + b"1" * 5000 + b"]"]
+    )
+    def test_json_beyond_parser_limits(self, raw: bytes) -> None:
+        import base64
+
+        # Python 3.14 parses the nesting and refuses it as the wrong shape
+        with pytest.raises(ConfigError):
+            decode_org_tokens(base64.b64encode(raw).decode())
 
     def test_empty_array(self) -> None:
         import base64

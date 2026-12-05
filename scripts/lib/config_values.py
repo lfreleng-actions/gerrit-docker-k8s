@@ -42,7 +42,13 @@ def parse_interval_to_seconds(interval: str) -> int:
             f"Invalid interval '{interval}'. "
             "Expected format: <integer>[s|m|h], e.g. 60s, 5m, 1h"
         )
-    value = int(m.group(1))
+    try:
+        value = int(m.group(1))
+    except ValueError as exc:
+        # More digits than the interpreter converts to an int
+        raise ConfigError(
+            f"Invalid interval: {len(m.group(1))} digits is more than accepted"
+        ) from exc
     unit = m.group(2).lower()
     if unit == "m":
         return value * 60
@@ -73,7 +79,8 @@ def _normalise_path(path: str) -> str:
     """Normalise an API path prefix.
 
     * Ensures a leading ``/``.
-    * Strips a trailing ``/``.
+    * Strips trailing ``/`` and whitespace, so the result is already
+      normalised.
     * Collapses bare ``"/"`` to ``""``.
     * Returns ``""`` for empty input.
     """
@@ -82,7 +89,7 @@ def _normalise_path(path: str) -> str:
         return ""
     if not path.startswith("/"):
         path = f"/{path}"
-    path = path.rstrip("/")
-    if path == "/":
-        return ""
-    return path
+    end = len(path)
+    while end and (path[end - 1] == "/" or path[end - 1].isspace()):
+        end -= 1
+    return path[:end]

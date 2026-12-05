@@ -16,6 +16,7 @@ from config import (
     InstanceConfig,
     InstanceStore,
     TunnelConfig,
+    _normalise_path,
     parse_interval_to_seconds,
 )
 
@@ -487,6 +488,20 @@ class TestParseInterval:
     def test_negative_not_matched(self) -> None:
         with pytest.raises(ConfigError, match="Invalid interval"):
             parse_interval_to_seconds("-60s")
+
+    def test_more_digits_than_int_accepts(self) -> None:
+        with pytest.raises(ConfigError, match="Invalid interval"):
+            parse_interval_to_seconds("0" * 5000 + "s")
+
+
+class TestNormalisePath:
+    """Tests for config_values._normalise_path."""
+
+    @pytest.mark.parametrize("path", ["/ /", "/r/ /", "r/\t/", "/r / / "])
+    def test_result_is_already_normalised(self, path: str) -> None:
+        result = _normalise_path(path)
+        assert result in ("", "/r")
+        assert _normalise_path(result) == result
 
 
 # ---------------------------------------------------------------------------
