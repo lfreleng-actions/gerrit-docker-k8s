@@ -88,7 +88,7 @@ repos:
         exclude: ^K8S/charts/[^/]+/templates/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4  # frozen: v0.17.7
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
@@ -132,7 +132,7 @@ repos:
         exclude: ^(K8S/docs/|K8S/charts/gerrit/README\.md$)
 
   - repo: https://github.com/AleksaC/hadolint-py
-    rev: 6e7504451511eaeb62a3e7f14d63b0296cbf86eb  # frozen: v2.15.1
+    rev: 8a53051b5623bd74fe751b7865ed9407f4d59911  # frozen: v2.16.1
     hooks:
       - id: hadolint
         files: '(?i)(^|/)Dockerfile($|\.)'
@@ -166,7 +166,7 @@ repos:
           - types-requests>=2.33.0.20260712
 
   - repo: https://github.com/lfreleng-actions/gha-workflow-linter
-    rev: 7e957200ffde5a46f6f8d2a8b94ac04064586617  # frozen: v1.14.0
+    rev: 7eb688357730fa2b4af178cf1a94fea5bf09a5b6  # frozen: v1.15.0
     hooks:
       - id: gha-workflow-linter
 
