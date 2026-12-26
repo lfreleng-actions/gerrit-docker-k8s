@@ -99,7 +99,7 @@ repos:
     hooks:
       - id: mypy
         additional_dependencies:
-          - types-PyYAML>=6.0.12.20261206
+          - types-PyYAML>=6.0.12.20261217
           - types-requests>=2.33.0.20261030
 
   - repo: https://github.com/btford/write-good
@@ -162,7 +162,7 @@ repos:
           - PyYAML>=6.0.5
           - requests>=2.34.2
           - urllib3>=2.8.1
-          - types-PyYAML>=6.0.12.20261206
+          - types-PyYAML>=6.0.12.20261217
           - types-requests>=2.33.0.20261030
 
   - repo: https://github.com/lfreleng-actions/gha-workflow-linter
