@@ -56,9 +56,12 @@ class InstanceStore:
         if not self.path.exists():
             raise ConfigError(f"Instances file not found: {self.path}")
         try:
-            self._data = json.loads(self.path.read_text(encoding="utf-8"))
+            data: dict[str, dict[str, Any]] = json.loads(
+                self.path.read_text(encoding="utf-8")
+            )
         except json.JSONDecodeError as exc:
             raise ConfigError(f"Invalid JSON in {self.path}: {exc}") from exc
+        self._data = data
         return self._data
 
     def save(self) -> None:

@@ -321,7 +321,7 @@ refresh_lock() {
     tmp="$(mktemp)"
     cp "$lock" "$tmp"
     while read -r entry url digest; do
-        if [[ $# -gt 0 ]] && ! printf '%s\n' "$@" | grep -qxF -e "$entry" -e "${entry#*/}"; then
+        if [[ $# -gt 0 ]] && ! grep -qxF -e "$entry" -e "${entry#*/}" < <(printf '%s\n' "$@"); then
             continue
         fi
         [[ "$url" =~ $URL_RE ]]
@@ -401,8 +401,8 @@ main() {
     fi
     ok "${lock} is well formed"
     for name in "${names[@]}"; do
-        if ! awk '{print $1; sub(/^[^\/]*\//, "", $1); print $1}' <<<"$entries" \
-            | grep -qxF -e "$name"; then
+        if ! grep -qxF -e "$name" \
+            < <(awk '{print $1; sub(/^[^\/]*\//, "", $1); print $1}' <<<"$entries"); then
             err "No lock entry named '${name}'"
             exit 2
         fi
