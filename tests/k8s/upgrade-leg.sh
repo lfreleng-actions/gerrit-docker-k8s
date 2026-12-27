@@ -178,7 +178,7 @@ for _ in $(seq 30); do
 done
 kill "$forward" 2> /dev/null || true
 echo "Gerrit serves $served"
-if ! printf '%s' "$served" | grep -qF "\"$new"; then
+if ! grep -qF "\"$new" <<<"$served"; then
   echo "::error::Gerrit serves $served, not $new ❌"
   exit 1
 fi
