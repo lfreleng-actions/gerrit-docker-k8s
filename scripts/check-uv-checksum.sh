@@ -156,7 +156,7 @@ fetch_latest_version() {
 patch_arg() {
     local file="$1" name="$2" value="$3"
     # macOS & GNU sed compatible in-place edit
-    if sed --version 2>/dev/null | grep -q GNU; then
+    if grep -q GNU < <(sed --version 2>/dev/null); then
         sed -i "s|^ARG ${name}=.*|ARG ${name}=${value}|" "$file"
     else
         sed -i '' "s|^ARG ${name}=.*|ARG ${name}=${value}|" "$file"

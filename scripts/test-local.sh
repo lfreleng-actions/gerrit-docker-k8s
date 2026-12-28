@@ -392,7 +392,7 @@ PLUGIN_URL="https://gerrit-ci.gerritforge.com/job/plugin-pull-replication-gh-baz
 # Download to staging first, then copy into container
 if curl -fL --retry 3 -o "$INSTANCE_DIR/config-staging/pull-replication.jar" "$PLUGIN_URL"; then
   # Verify it's a valid JAR
-  if file "$INSTANCE_DIR/config-staging/pull-replication.jar" | grep -q "Zip archive\|Java archive"; then
+  if grep -q "Zip archive\|Java archive" < <(file "$INSTANCE_DIR/config-staging/pull-replication.jar"); then
     log_success "Plugin downloaded and verified"
     # Remove bundled replication plugin and copy pull-replication
     docker exec "$CONTAINER_NAME" rm -f /var/gerrit/plugins/replication.jar 2>/dev/null || true
@@ -441,7 +441,7 @@ sleep 3
 PLUGIN_WORKING=false
 
 # Check for explicit plugin load message
-if docker logs "$CONTAINER_NAME" 2>&1 | grep -q "Loaded plugin pull-replication"; then
+if grep -q "Loaded plugin pull-replication" < <(docker logs "$CONTAINER_NAME" 2>&1); then
   PLUGIN_LOG=$(docker logs "$CONTAINER_NAME" 2>&1 | grep "Loaded plugin pull-replication" | tail -1)
   log_success "pull-replication plugin loaded"
   echo "  $PLUGIN_LOG"
@@ -449,7 +449,7 @@ if docker logs "$CONTAINER_NAME" 2>&1 | grep -q "Loaded plugin pull-replication"
 fi
 
 # Check for fetchEvery polling activity
-if docker logs "$CONTAINER_NAME" 2>&1 | grep -q "SourceFetchPeriodically"; then
+if grep -q "SourceFetchPeriodically" < <(docker logs "$CONTAINER_NAME" 2>&1); then
   FETCH_LOG=$(docker logs "$CONTAINER_NAME" 2>&1 | grep "SourceFetchPeriodically" | tail -1)
   log_success "pull-replication fetchEvery polling is active"
   echo "  $FETCH_LOG"
@@ -459,7 +459,7 @@ fi
 if [ "$PLUGIN_WORKING" = "false" ]; then
   log_warn "Plugin may not be loaded yet, waiting..."
   sleep 10
-  if docker logs "$CONTAINER_NAME" 2>&1 | grep -qE "Loaded plugin pull-replication|SourceFetchPeriodically"; then
+  if grep -qE "Loaded plugin pull-replication|SourceFetchPeriodically" < <(docker logs "$CONTAINER_NAME" 2>&1); then
     log_success "pull-replication plugin loaded (delayed)"
     PLUGIN_WORKING=true
   else
