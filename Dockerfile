@@ -38,7 +38,7 @@ ARG GERRIT_VERSION=3.13.10-ubuntu24
 # which carries CVE-2026-114938; 21.0.13.1 fixes it. The full JDK is
 # kept, as the base image ships one with jmods. The digest pins the
 # multi-arch index; Dependabot's docker ecosystem proposes updates.
-FROM eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS jdk
+FROM eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:94b1944cddd1829ecf6adec6f7b0dd9eb8727320d91309cf053ee9429baf5630 AS jdk
 
 FROM gerritcodereview/gerrit:${GERRIT_VERSION}
 
